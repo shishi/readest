@@ -9,6 +9,8 @@ import { PublicationCard } from './PublicationCard';
 import { NavigationCard } from './NavigationCard';
 import { GroupCarousel } from './GroupCarousel';
 import { groupByArray } from '../utils/opdsUtils';
+import { isSameOriginNasBooksURL } from '../utils/opdsReq';
+import { NasDetailsView } from './NasDetailsView';
 
 interface FeedViewProps {
   feed: OPDSFeed;
@@ -22,6 +24,8 @@ interface FeedViewProps {
   /** Identifies the feed; its scroll position survives remounts (open a book, come back). */
   scrollKey?: string;
 }
+
+const nasViewPreferenceKey = 'nasBooksView';
 
 const gridClassName = 'grid grid-cols-3 gap-4 px-4 sm:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6';
 const navigationClassName =
@@ -104,6 +108,22 @@ export function FeedView({
   scrollKey,
 }: FeedViewProps) {
   const _ = useTranslation();
+  const isNasBooks = isSameOriginNasBooksURL(baseURL);
+  const [details, setDetails] = useState(() => {
+    try {
+      return window.localStorage.getItem(nasViewPreferenceKey) === 'details';
+    } catch {
+      return false;
+    }
+  });
+  const selectDetails = (selected: boolean) => {
+    setDetails(selected);
+    try {
+      window.localStorage.setItem(nasViewPreferenceKey, selected ? 'details' : 'grid');
+    } catch {
+      // The selection still works when the browser disables storage.
+    }
+  };
   const linksByRel = useMemo(() => groupByArray(feed.links, (link) => link.rel), [feed.links]);
 
   const pagination = useMemo(() => {
@@ -142,16 +162,58 @@ export function FeedView({
     [feed.publications, baseURL, onPublicationSelect, resolveURL, onGenerateCachedImageUrl],
   );
 
-  return (
-    <div className='flex h-full flex-col'>
-      {/* Header */}
-      <div className='opds-header shrink-0 px-4 py-6'>
+  const header = (
+    <div className='opds-header flex shrink-0 flex-wrap items-center justify-between gap-3 px-4 py-6'>
+      <div className='min-w-0 wrap-anywhere'>
         {feed.metadata?.title && <h1 className='mb-2 text-xl font-bold'>{feed.metadata.title}</h1>}
         {feed.metadata?.subtitle && (
           <p className='text-base-content/70 text-sm'>{feed.metadata.subtitle}</p>
         )}
       </div>
+      {isNasBooks && (
+        <div className='join'>
+          <button
+            type='button'
+            className={`btn join-item min-h-11 ${details ? 'btn-ghost' : 'btn-active'}`}
+            aria-pressed={!details}
+            onClick={() => selectDetails(false)}
+          >
+            {_('Grid')}
+          </button>
+          <button
+            type='button'
+            className={`btn join-item min-h-11 ${details ? 'btn-active' : 'btn-ghost'}`}
+            aria-pressed={details}
+            onClick={() => selectDetails(true)}
+          >
+            {_('Details')}
+          </button>
+        </div>
+      )}
+    </div>
+  );
 
+  if (isNasBooks && details) {
+    return (
+      <div className='flex h-full flex-col'>
+        {header}
+        <NasDetailsView
+          key={scrollKey}
+          scrollKey={scrollKey}
+          feed={feed}
+          baseURL={baseURL}
+          resolveURL={resolveURL}
+          onNavigate={handleNavigationClick}
+          onPublicationSelect={onPublicationSelect}
+          onGenerateCachedImageUrl={onGenerateCachedImageUrl}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className='flex h-full flex-col'>
+      {header}
       <div className='flex min-h-0 flex-1 gap-6'>
         {/* Facets Sidebar */}
         {hasFacets && (

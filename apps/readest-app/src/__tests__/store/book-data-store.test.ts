@@ -5,7 +5,8 @@ vi.mock('@/services/environment', () => ({
   isTauriAppPlatform: () => false,
 }));
 
-vi.mock('@/utils/md5', () => ({
+vi.mock('@/utils/md5', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/utils/md5')>()),
   md5Fingerprint: (value: string) => `md5_${value}`,
 }));
 
@@ -16,6 +17,7 @@ import { useLibraryStore } from '@/store/libraryStore';
 import type { EnvConfigType } from '@/services/environment';
 import type { AppService } from '@/types/system';
 import type { SystemSettings } from '@/types/settings';
+import { closeNasArchivePreview, openNasArchivePreview } from '@/services/opds/nasArchivePreview';
 
 function makeEnvConfig(appService: Partial<AppService>): EnvConfigType {
   return {
@@ -348,6 +350,32 @@ describe('bookDataStore', () => {
         ...overrides,
       };
     }
+
+    test('saves the online archive in the library so it can reopen after close', async ({ onTestFinished }) => {
+      vi.stubGlobal('window', { location: new URL('https://catalog.example') });
+      vi.stubGlobal('localStorage', { getItem: () => null });
+      onTestFinished(() => { vi.unstubAllGlobals(); });
+      const url = `${window.location.origin}/nas-books/volume.zip?dl`;
+      const book = openNasArchivePreview(url, 'Volume');
+      useLibraryStore.getState().setLibrary([]);
+      const data = makeBookData(book.hash, { progress: [2, 10] });
+      useBookDataStore.setState({ booksData: { [book.hash]: data } });
+      const saveBookConfig = vi.fn().mockResolvedValue(undefined);
+      const saveLibraryBooks = vi.fn().mockResolvedValue(undefined);
+      const envConfig = makeEnvConfig({ saveBookConfig, saveLibraryBooks });
+
+      try {
+        await useBookDataStore.getState().saveConfig(envConfig, book.hash, data.config!, FAKE_SETTINGS);
+        await flushPendingLibrarySave();
+      } finally {
+        closeNasArchivePreview(book.hash);
+      }
+
+      expect(useLibraryStore.getState().getBookByHash(book.hash)).toMatchObject({ url, progress: [2, 10] });
+      expect(saveLibraryBooks).toHaveBeenCalledWith([
+        expect.objectContaining({ hash: book.hash, progress: [2, 10], downloadedAt: undefined }),
+      ]);
+    });
 
     test('creates a new library array reference (Zustand change-detection)', async () => {
       const saveBookConfig = vi.fn().mockResolvedValue(undefined);

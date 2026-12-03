@@ -49,6 +49,7 @@ export interface TransferItem {
   completedAt?: number;
   priority: number; // Lower = higher priority
   isBackground: boolean;
+  nasArchiveOwnerId?: string;
 }
 
 interface TransferState {
@@ -68,6 +69,7 @@ interface TransferState {
     type: TransferType,
     priority?: number,
     isBackground?: boolean,
+    nasArchiveOwnerId?: string,
   ) => string;
   addReplicaTransfer: (
     replicaKind: string,
@@ -188,7 +190,7 @@ export const useTransferStore = create<TransferState>((set, get) => ({
 
   setIsTransferQueueOpen: (isOpen) => set({ isTransferQueueOpen: isOpen }),
 
-  addTransfer: (bookHash, bookTitle, type, priority = 10, isBackground = false) => {
+  addTransfer: (bookHash, bookTitle, type, priority = 10, isBackground = false, nasArchiveOwnerId) => {
     const id = generateTransferId();
     const transfer: TransferItem = {
       id,
@@ -206,6 +208,7 @@ export const useTransferStore = create<TransferState>((set, get) => ({
       createdAt: Date.now(),
       priority,
       isBackground,
+      ...(nasArchiveOwnerId !== undefined && { nasArchiveOwnerId }),
     };
 
     set((state) => ({

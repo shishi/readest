@@ -26,8 +26,12 @@ export const useLibrary = () => {
       const appService = await envConfig.getAppService();
       const settings = await appService.loadSettings();
       setSettings(settings);
-      setLibrary(await appService.loadLibraryBooks());
-      setLibraryLoaded(true);
+      try {
+        setLibrary(await appService.loadLibraryBooks());
+        setLibraryLoaded(true);
+      } finally {
+        isInitiating.current = false;
+      }
     };
 
     initLibrary();

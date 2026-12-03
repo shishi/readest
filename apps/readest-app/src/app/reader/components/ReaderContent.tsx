@@ -1,6 +1,7 @@
 'use client';
 
 import clsx from 'clsx';
+import { isNasArchiveBook } from '@/utils/nasBooks';
 import React, { useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 
@@ -60,11 +61,11 @@ import ModalPortal from '@/components/ModalPortal';
 import NotebookTransitionAlert from './notebook/NotebookTransitionAlert';
 
 /**
- * How long the close path waits for the Notion flush before giving up on it.
+ * How long closing waits for reader sync and export requests.
  * `tauriHandleOnCloseWindow` preventDefaults the close and awaits our callback,
  * so an unbounded flush would leave the window unclosable on a dead network.
  */
-const NOTION_FLUSH_TIMEOUT_MS = 3000;
+const READER_CLOSE_SYNC_WAIT_MS = 3000;
 
 // The library has mounted. Its shelf rows can't be awaited: the virtual list
 // measures before placing rows, and nothing is measured while the transition
@@ -158,7 +159,9 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
           console.log('Error initializing book', key, error);
           setErrorLoading(true);
           eventDispatcher.dispatch('toast', {
-            message: _('Unable to open book'),
+            message: isNasArchiveBook(getBookByHash(id)) && error instanceof TypeError
+              ? _('Connection failed')
+              : _('Unable to open book'),
             callback: async () => {
               const service = await envConfig.getAppService();
               await closeReaderWindowOrGoToLibrary(service, router);
@@ -268,7 +271,6 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
     const { isPrimary } = getViewState(bookKey) || {};
     if (isPrimary && book && config) {
       const settings = useSettingsStore.getState().settings;
-      eventDispatcher.dispatch('sync-book-progress', { bookKey });
       eventDispatcher.dispatch('flush-kosync', { bookKey });
       eventDispatcher.dispatch('flush-hardcover-sync', { bookKey });
       // Persist locally before any remote flush. `beforeunload` and `quit-app`
@@ -282,10 +284,11 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
       await flushPendingLibrarySave();
       await Promise.race([
         Promise.all([
+          eventDispatcher.dispatch('sync-book-progress', { bookKey, closing: true }),
           eventDispatcher.dispatch('flush-notion-sync', { bookKey }),
           eventDispatcher.dispatch('flush-obsidian-sync', { bookKey }),
         ]),
-        new Promise<void>((resolve) => setTimeout(resolve, NOTION_FLUSH_TIMEOUT_MS)),
+        new Promise<void>((resolve) => setTimeout(resolve, READER_CLOSE_SYNC_WAIT_MS)),
       ]);
     }
   };

@@ -109,9 +109,10 @@ describe('createBackupZipToFile on Tauri', () => {
     { path: `${LIVE_HASH}/cover.png`, size: 200 },
     { path: `${LIVE_HASH}/book.epub.part`, size: 500 },
   ];
-  const readFile = vi.fn(async () => new ArrayBuffer(8));
+  const library = [makeBook({ hash: LIVE_HASH })];
+  const readFile = vi.fn(async () => JSON.stringify(library));
   const appService = {
-    loadLibraryBooks: async () => [makeBook({ hash: LIVE_HASH })],
+    loadLibraryBooks: async () => library,
     loadSettings: async () => ({ globalReadSettings: {} }) as never,
     resolveFilePath: async () => '/data/Books',
     readDirectory: async () => files,
@@ -156,7 +157,7 @@ describe('createBackupZipToFile on Tauri', () => {
       { name: `${LIVE_HASH}/book.epub` },
       { name: `${LIVE_HASH}/cover.png` },
     ]);
-    expect(readFile).not.toHaveBeenCalled();
+    expect(readFile.mock.calls).toEqual([['library.json', 'Books', 'text']]);
     // Same contract as the zip.js writer: book files only, on-disk paths.
     expect(progress).toEqual([
       [1, 2, `${LIVE_HASH}/book.epub`],

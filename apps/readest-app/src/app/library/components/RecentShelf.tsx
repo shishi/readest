@@ -1,10 +1,11 @@
 import clsx from 'clsx';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { MdChevronLeft, MdChevronRight } from 'react-icons/md';
 import { Book } from '@/types/book';
 import { LibraryCoverFitType } from '@/types/settings';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useLongPress } from '@/hooks/useLongPress';
+import { isNasArchiveBook } from '@/utils/nasBooks';
 import BookItem from './BookItem';
 
 /**
@@ -73,6 +74,12 @@ const RecentSlide: React.FC<RecentSlideProps> = ({
   showTimeRemaining,
   transferProgress,
 }) => {
+  const coverDescriptionId = useId();
+  const availabilityDescriptionId =
+    isNasArchiveBook(book) && (!book.downloadedAt || transferProgress !== null)
+      ? coverDescriptionId
+      : undefined;
+
   // Same select vocabulary as the grid (`BookshelfItem`): long-press enters
   // select mode and selects; while in select mode a tap toggles instead of
   // opening the book.
@@ -90,11 +97,14 @@ const RecentSlide: React.FC<RecentSlideProps> = ({
   };
 
   // Pointer-based tap, exactly like the grid (`BookItem` stops click
-  // propagation). A swipe-to-scroll moves past useLongPress's moveThreshold and
-  // cancels the tap, so horizontal scrolling never opens a book.
+  // propagation).
   const { pressing, handlers } = useLongPress(
-    { onTap: handleActivate, onLongPress: handleSelect },
-    [book, isSelectMode, onOpenBook, toggleSelection, handleSetSelectMode],
+    {
+      onTap: handleActivate,
+      onLongPress: handleSelect,
+      touch: { threshold: 425, moveThreshold: 16 },
+    },
+    [book.hash],
   );
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -117,7 +127,8 @@ const RecentSlide: React.FC<RecentSlideProps> = ({
         role='button'
         tabIndex={0}
         aria-label={book.title}
-        style={{ transition: 'transform 0.2s' }}
+        aria-describedby={availabilityDescriptionId}
+        style={{ transition: 'transform 0.2s', WebkitTouchCallout: 'none' }}
         onKeyDown={handleKeyDown}
         {...handlers}
       >
@@ -129,6 +140,7 @@ const RecentSlide: React.FC<RecentSlideProps> = ({
             isSelectMode={isSelectMode}
             bookSelected={bookSelected}
             transferProgress={transferProgress}
+            availabilityDescriptionId={availabilityDescriptionId}
             handleBookUpload={handleBookUpload}
             handleBookDownload={handleBookDownload}
             showBookDetailsModal={showBookDetailsModal}

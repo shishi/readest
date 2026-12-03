@@ -63,6 +63,14 @@ describe('opdsReq', () => {
       expect(needsProxy('https://opds.example.com/feed')).toBe(true);
     });
 
+    it('fetches URLs under the same-origin NAS shelf directly', () => {
+      isWebAppPlatform.mockReturnValue(true);
+      expect(needsProxy(`${window.location.origin}/nas-books/?opds`)).toBe(false);
+      expect(needsProxy(`${window.location.origin}/nas-books/folder/book.epub`)).toBe(false);
+      expect(needsProxy(`${window.location.origin}/nas-books-other/?opds`)).toBe(true);
+      expect(needsProxy('https://opds.example.com/nas-books/?opds')).toBe(true);
+    });
+
     it('should return false on native/Tauri platform', () => {
       isWebAppPlatform.mockReturnValue(false);
       expect(needsProxy('http://my-opds-server.local/covers/book.jpg')).toBe(false);
@@ -187,6 +195,19 @@ describe('opdsReq', () => {
 
     afterEach(() => {
       vi.unstubAllGlobals();
+    });
+
+    it('loads the same-origin NAS feed directly when the caller requests the proxy', async () => {
+      fetchMock.mockResolvedValue(makeResponse({ status: 200, body: '<feed/>' }));
+      const url = `${window.location.origin}/nas-books/?opds`;
+
+      await fetchWithAuth(url, undefined, undefined, true, {}, { 'X-Catalog': 'books' });
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledWith(
+        url,
+        expect.objectContaining({ headers: expect.objectContaining({ 'X-Catalog': 'books' }) }),
+      );
     });
 
     it('sends Basic auth on the first request when credentials are provided', async () => {

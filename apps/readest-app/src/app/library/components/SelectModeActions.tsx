@@ -1,3 +1,4 @@
+import { isNasHistoryHash } from '@/utils/nasBooks';
 import clsx from 'clsx';
 import { useEffect, useRef } from 'react';
 import {
@@ -77,7 +78,7 @@ const SelectModeActions: React.FC<SelectModeActionsProps> = ({
   const _ = useTranslation();
 
   const hasSelection = selectedBooks.length > 0;
-  const hasValidBooks = selectedBooks.every((id) => isMd5(id));
+  const hasValidBooks = selectedBooks.every((id) => (isMd5(id) || isNasHistoryHash(id)));
   const hasSingleSelection = selectedBooks.length === 1;
   const rootRef = useRef<HTMLDivElement | null>(null);
   useKeyDownActions({ onCancel, elementRef: rootRef });

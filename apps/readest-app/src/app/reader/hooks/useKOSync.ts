@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { isNasArchiveBook } from '@/utils/nasBooks';
 import { useEnv } from '@/context/EnvContext';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useReaderStore } from '@/store/readerStore';
@@ -96,6 +97,7 @@ export const useKOSync = (bookKey: string, provider: KosyncProgressProvider = ko
   const _ = useTranslation();
   const { appService } = useEnv();
   const { settings } = useSettingsStore();
+  const localPreview = useBookDataStore((s) => isNasArchiveBook(s.getBookData(bookKey)?.book));
   // Per-field selectors — methods are stable refs, so no subscription churn.
   const getProgress = useReaderStore((s) => s.getProgress);
   const getView = useReaderStore((s) => s.getView);
@@ -149,7 +151,7 @@ export const useKOSync = (bookKey: string, provider: KosyncProgressProvider = ko
 
   useEffect(() => {
     const config = provider.selectConfig(settings);
-    if (!config || (provider.createClient && !appService)) {
+    if (localPreview || !config || (provider.createClient && !appService)) {
       setKOSyncClient(null);
       return;
     }
@@ -158,7 +160,7 @@ export const useKOSync = (bookKey: string, provider: KosyncProgressProvider = ko
       : new KOSyncClient({ ...config });
     setKOSyncClient(client);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings, provider, checksumMethod, !!appService]);
+  }, [localPreview, settings, provider, checksumMethod, !!appService]);
 
   useEffect(() => {
     if (previousDocumentDigest.current === documentDigest) return;

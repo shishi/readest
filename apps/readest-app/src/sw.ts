@@ -1,6 +1,7 @@
 import { PAGES_CACHE_NAME } from '@serwist/next/worker';
 import type { PrecacheEntry, SerwistGlobalConfig } from 'serwist';
 import { NetworkFirst, CacheFirst, ExpirationPlugin, Serwist } from 'serwist';
+import { isNasArchiveTransfer } from '@/utils/nasBooks';
 
 declare global {
   interface WorkerGlobalScope extends SerwistGlobalConfig {
@@ -109,7 +110,7 @@ const serwist = new Serwist({
     // Other external resources
     {
       matcher: ({ url }) => {
-        if (url.pathname.startsWith('/api/')) {
+        if (url.pathname.startsWith('/api/') || isNasArchiveTransfer(url, self.location.origin)) {
           return false;
         }
         return /^https?.*/.test(url.href);
@@ -151,7 +152,10 @@ self.addEventListener('activate', (event) => {
       // copy in the general cache could come back into `pages` on a slow network.
       const general = await caches.open('offline-cache');
       for (const request of await general.keys()) {
-        if (isAppPage(new URL(request.url))) await general.delete(request);
+        const url = new URL(request.url);
+        if (isAppPage(url) || isNasArchiveTransfer(url, self.location.origin)) {
+          await general.delete(request);
+        }
       }
       // The visit that brought this worker saved its page just before the worker
       // took over. Save again from this build the pages the open windows loaded,

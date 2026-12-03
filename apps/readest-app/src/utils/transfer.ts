@@ -124,8 +124,10 @@ export const webDownload = async (
   downloadUrl: string,
   onProgress?: ProgressHandler,
   headers?: Record<string, string>,
+  options?: Pick<RequestInit, 'signal' | 'priority' | 'redirect'>,
 ) => {
   const response = await fetch(downloadUrl, {
+    ...options,
     method: 'GET',
     headers: headers ? headers : undefined,
   });

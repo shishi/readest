@@ -4,6 +4,7 @@ import type { EnvConfigType } from '@/services/environment';
 import type { AppService } from '@/types/system';
 import { createProgressThrottle, toProgressPercent, type ProgressPayload } from '@/utils/transfer';
 import { useTranslation } from '@/hooks/useTranslation';
+import { isNasArchiveBook } from '@/utils/nasBooks';
 import { useSettingsStore } from '@/store/settingsStore';
 import { eventDispatcher } from '@/utils/event';
 import { transferManager } from '@/services/transferManager';
@@ -93,6 +94,7 @@ export const useBookTransferActions = (
 
   const handleBookUpload = useCallback(
     async (book: Book, _syncBooks = true) => {
+      if (isNasArchiveBook(book)) return false;
       const settingsNow = useSettingsStore.getState().settings;
       const backends = getActiveFileSyncBackends(settingsNow);
       const readest = isReadestCloudEnabled(settingsNow);

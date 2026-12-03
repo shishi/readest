@@ -3,6 +3,7 @@ import { useRouter } from 'next/navigation';
 import { useEnv } from '@/context/EnvContext';
 import { useSyncContext } from '@/context/SyncContext';
 import { SyncData, SyncOp, SyncResult, SyncType } from '@/libs/sync';
+import { canAdoptCloudBook } from '@/services/sync/cloudBookAvailability';
 import { recordFlow } from '@/services/sync/dataFlow/log';
 import type { FlowDirection } from '@/services/sync/dataFlow/types';
 import { isSyncCategoryEnabled } from '@/services/sync/syncCategories';
@@ -15,6 +16,14 @@ import { DBBook, DBBookConfig, DBBookNote } from '@/types/records';
 import { Book, BookConfig, BookDataRecord, BookNote } from '@/types/book';
 import { navigateToLogin } from '@/utils/nav';
 import { useReaderStore } from '@/store/readerStore';
+import { useLibraryStore } from '@/store/libraryStore';
+import {
+  canSyncNasArchiveBook,
+  getNasArchiveReference,
+  isNasArchiveBook,
+  isNasHistoryHash,
+  readNasArchiveAccount,
+} from '@/utils/nasBooks';
 
 const transformsFromDB = {
   books: transformBookFromDB,
@@ -45,17 +54,37 @@ export const computeMaxTimestamp = (records: BookDataRecord[]): number => {
   return maxTime;
 };
 
-// Count the records a pull surfaces to the user as "synced". Deleted records
-// never count. For books we additionally require an upload state: a book is
-// indexed in the cloud as soon as its metadata syncs, but updateLibrary only
-// adds books that are uploaded && !deleted, so counting metadata-only books
-// would over-report relative to what actually lands in the library.
+interface BooksBeforePull {
+  lastSyncedAt: number;
+  hashIndex: ReadonlyMap<string, number>;
+}
+
 export const countSyncedRecords = (
   type: SyncType,
   records: BookDataRecord[] | null | undefined,
+  booksBeforePull?: BooksBeforePull,
 ): number => {
   if (!records?.length) return 0;
-  return records.filter((rec) => !rec.deleted_at && (type !== 'books' || !!rec.uploaded_at)).length;
+  if (type !== 'books') return records.filter((record) => !record.deleted_at).length;
+
+  const account = readNasArchiveAccount();
+  return records.filter((record) => {
+    if (record.deleted_at) return false;
+    if (
+      booksBeforePull &&
+      isNasHistoryHash(record.book_hash) &&
+      booksBeforePull.hashIndex.has(record.book_hash) &&
+      computeMaxTimestamp([record]) <= booksBeforePull.lastSyncedAt
+    ) {
+      return false;
+    }
+    try {
+      return canAdoptCloudBook(transformBookFromDB(record as unknown as DBBook), account);
+    } catch {
+      // A malformed row cannot be shown on the shelf.
+      return false;
+    }
+  }).length;
 };
 
 const FLOW_KINDS = { books: 'books', configs: 'progress', notes: 'notes' } as const;
@@ -124,6 +153,7 @@ export async function pullBooksPaged(
 }
 
 const ONE_DAY_IN_MS = 24 * 60 * 60 * 1000;
+const BOOKS_SYNC_ACCOUNT_KEY = 'readest-books-synced-account';
 export function useSync(bookKey?: string) {
   const router = useRouter();
   const { envConfig } = useEnv();
@@ -212,6 +242,14 @@ export function useSync(bookKey?: string) {
     bookId?: string,
     metaHash?: string,
   ) => {
+    const account = readNasArchiveAccount();
+    const booksBeforePull =
+      type === 'books' && account === localStorage.getItem(BOOKS_SYNC_ACCOUNT_KEY)
+        ? {
+            lastSyncedAt: useSettingsStore.getState().settings.lastSyncedAtBooks ?? 0,
+            hashIndex: useLibraryStore.getState().hashIndex,
+          }
+        : undefined;
     setSyncing(true);
     setSyncError(null);
 
@@ -221,6 +259,7 @@ export function useSync(bookKey?: string) {
         records = await pullBooksPaged(
           async (cursor, limit) => {
             const result = await syncClient.pullChanges(cursor, type, undefined, undefined, limit);
+            if (readNasArchiveAccount() !== account) return [];
             return (result as unknown as Record<string, BookDataRecord[] | null | undefined>)[type];
           },
           since,
@@ -237,11 +276,17 @@ export function useSync(bookKey?: string) {
         const result = await syncClient.pullChanges(since, type, bookId, metaHash);
         records = (result as unknown as Record<string, BookDataRecord[] | null | undefined>)[type];
       }
+      if (readNasArchiveAccount() !== account) return 0;
+      if (type === 'books' && account) localStorage.setItem(BOOKS_SYNC_ACCOUNT_KEY, account);
       setSyncResult({ ...syncResult, [type]: records });
       // A pull looks back further than the cursor, so it brings records again.
-      const seenUpTo = lastSeenAt(type, bookId);
-      const newRecords = records?.filter((rec) => computeMaxTimestamp([rec]) > seenUpTo);
-      recordCloudFlow('pull', type, countSyncedRecords(type, newRecords));
+      if (type === 'books') {
+        recordCloudFlow('pull', type, 0);
+      } else {
+        const seenUpTo = lastSeenAt(type, bookId);
+        const newRecords = records?.filter((rec) => computeMaxTimestamp([rec]) > seenUpTo);
+        recordCloudFlow('pull', type, countSyncedRecords(type, newRecords));
+      }
       if (since > 1000 && !records?.length) return 0;
       // For since <= 1000, we set lastSyncedAt to now if no records returned
       const maxTime = records?.length ? computeMaxTimestamp(records) : Date.now();
@@ -272,7 +317,7 @@ export function useSync(bookKey?: string) {
           }
           break;
       }
-      return countSyncedRecords(type, records);
+      return countSyncedRecords(type, records, booksBeforePull);
     } catch (err: unknown) {
       console.error(err);
       recordCloudFlow(
@@ -306,21 +351,21 @@ export function useSync(bookKey?: string) {
     }
   };
 
-  const pushChanges = async (payload: SyncData): Promise<boolean> => {
+  const pushChanges = async (payload: SyncData): Promise<SyncResult | undefined> => {
     setSyncing(true);
     setSyncError(null);
     const pushedTypes = (['books', 'configs', 'notes'] as const).filter((type) => payload[type]);
 
     try {
       const result = await syncClient.pushChanges(payload);
-      setSyncResult(result);
+      setSyncResult({ ...result, configs: null });
       for (const type of pushedTypes) {
         const seenUpTo = lastSeenAt(type, bookKey);
         const rows = (payload[type] ?? []) as { updatedAt?: number }[];
         const changed = rows.filter((row) => (row.updatedAt ?? seenUpTo + 1) > seenUpTo);
         recordCloudFlow('push', type, changed.length);
       }
-      return true;
+      return result;
     } catch (err: unknown) {
       console.error(err);
       const message = err instanceof Error ? err.message : 'Error pushing changes';
@@ -330,7 +375,7 @@ export function useSync(bookKey?: string) {
       } else {
         setSyncError('Error pushing changes');
       }
-      return false;
+      return undefined;
     } finally {
       setSyncing(false);
     }
@@ -340,13 +385,53 @@ export function useSync(bookKey?: string) {
     async (books?: Book[], op: SyncOp = 'both', since?: number) => {
       if (!lastSyncedAtInited) return;
       if (!isSyncCategoryEnabled('book')) return;
-      if ((op === 'push' || op === 'both') && books?.length) {
-        await pushChanges({ books });
+      if (op === 'push' || op === 'both') {
+        const account = readNasArchiveAccount();
+        const syncableBooks = books?.flatMap((book) => {
+          if (!isNasArchiveBook(book)) return [book];
+          if (!canSyncNasArchiveBook(book, account)) return [];
+          const metadata = {
+            title: book.title,
+            author: book.author,
+            language: '',
+            ...book.metadata,
+            nasArchivePath: getNasArchiveReference(book.url!),
+          };
+          return [{ ...book, metadata, progress: isSyncCategoryEnabled('progress') ? book.progress : undefined }];
+        });
+        if (syncableBooks?.length) {
+          const configs = [];
+          if (isSyncCategoryEnabled('progress')) {
+            const firstNasRecords = syncableBooks.filter((book) => !book.syncedAt && isNasArchiveBook(book));
+            if (firstNasRecords.length) {
+              const appService = await envConfig.getAppService();
+              const settings = useSettingsStore.getState().settings;
+              for (const book of firstNasRecords) {
+                const config = await appService.loadBookConfig(book, settings);
+                if (config.location && config.updatedAt) {
+                  configs.push({
+                    bookHash: book.hash,
+                    updatedAt: config.updatedAt,
+                    location: config.pendingReadestPosition?.location ?? config.location,
+                    xpointer: config.pendingReadestPosition?.xpointer ?? config.xpointer,
+                    progress: config.pendingReadestPosition?.progress ?? config.progress,
+                    readestPositionBase: null,
+                    nasArchiveOwnerId: book.nasArchiveOwnerId,
+                  });
+                }
+              }
+            }
+          }
+          if (readNasArchiveAccount() !== account) return;
+          await pushChanges({ books: syncableBooks, configs });
+        }
       }
       if (op === 'pull' || op === 'both') {
+        const account = readNasArchiveAccount();
+        const accountChanged = !!account && localStorage.getItem(BOOKS_SYNC_ACCOUNT_KEY) !== account;
         return await pullChanges(
           'books',
-          since ?? lastSyncedAtBooks + 1,
+          accountChanged ? 0 : since ?? lastSyncedAtBooks + 1,
           setLastSyncedAtBooks,
           setSyncingBooks,
         );
@@ -359,24 +444,40 @@ export function useSync(bookKey?: string) {
 
   const syncConfigs = useCallback(
     async (bookConfigs?: BookConfig[], bookId?: string, metaHash?: string, op: SyncOp = 'both') => {
+      const book = bookId
+        ? useLibraryStore.getState().getBookByHash(bookId) ?? useBookDataStore.getState().getBookData(bookId)?.book
+        : undefined;
+      const nasArchive = book && isNasArchiveBook(book);
+      if (nasArchive) {
+        if (!canSyncNasArchiveBook(book, readNasArchiveAccount())) return;
+        metaHash = undefined;
+      }
       if (!bookId && !lastSyncedAtInited) return;
       if (!isSyncCategoryEnabled('progress')) return;
+      let writtenConfigs: BookConfig[] | undefined;
       if ((op === 'push' || op === 'both') && bookConfigs?.length) {
-        const pushed = await pushChanges({ configs: bookConfigs });
+        const configs = nasArchive
+          ? bookConfigs.map((config) => ({ ...config, metaHash: undefined, nasArchiveOwnerId: book.nasArchiveOwnerId }))
+          : bookConfigs;
+        const pushed = await pushChanges({ configs });
         if (pushed && bookId && bookKey) {
           setConfig(bookKey, { lastPushedAtConfig: Date.now() });
         }
+        writtenConfigs = pushed?.configs?.map((config) =>
+          transformBookConfigFromDB(config as unknown as DBBookConfig),
+        );
       }
       if (op === 'pull' || op === 'both') {
         await pullChanges(
           'configs',
-          lastSyncedAtConfigs,
+          bookId ? 0 : lastSyncedAtConfigs,
           setLastSyncedAtConfigs,
           setSyncingConfigs,
           bookId,
           metaHash,
         );
       }
+      return writtenConfigs;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [lastSyncedAtInited, lastSyncedAtConfigs],
@@ -384,11 +485,22 @@ export function useSync(bookKey?: string) {
 
   const syncNotes = useCallback(
     async (bookNotes?: BookNote[], bookId?: string, metaHash?: string, op: SyncOp = 'both') => {
+      const book = bookId
+        ? useLibraryStore.getState().getBookByHash(bookId) ?? useBookDataStore.getState().getBookData(bookId)?.book
+        : undefined;
+      const nasArchive = book && isNasArchiveBook(book);
+      if (nasArchive) {
+        if (!canSyncNasArchiveBook(book, readNasArchiveAccount())) return;
+        metaHash = undefined;
+      }
       if (!lastSyncedAtInited) return;
       if (!isSyncCategoryEnabled('note')) return;
       let pushed: boolean | undefined;
       if ((op === 'push' || op === 'both') && bookNotes?.length) {
-        pushed = await pushChanges({ notes: bookNotes });
+        const notes = nasArchive
+          ? bookNotes.map((note) => ({ ...note, metaHash: undefined, nasArchiveOwnerId: book.nasArchiveOwnerId }))
+          : bookNotes;
+        pushed = Boolean(await pushChanges({ notes }));
         if (pushed && bookId && bookKey) {
           setConfig(bookKey, { lastPushedAtNotes: Date.now() });
         }

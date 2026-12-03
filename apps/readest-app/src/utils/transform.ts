@@ -1,3 +1,4 @@
+import { getNasArchiveBookHash, isNasArchiveReference, resolveNasArchiveReference } from '@/utils/nasBooks';
 import {
   Book,
   BookConfig,
@@ -62,6 +63,7 @@ export const transformBookConfigFromDB = (dbBookConfig: DBBookConfig): BookConfi
     tts_packs,
     updated_at,
   } = dbBookConfig;
+  const viewSettings: BookConfig['viewSettings'] = view_settings && JSON.parse(view_settings);
   return {
     bookHash: book_hash,
     metaHash: meta_hash,
@@ -70,8 +72,14 @@ export const transformBookConfigFromDB = (dbBookConfig: DBBookConfig): BookConfi
     progress: progress && JSON.parse(progress),
     rsvpPosition: rsvp_position && JSON.parse(rsvp_position),
     searchConfig: search_config && JSON.parse(search_config),
-    viewSettings: view_settings && JSON.parse(view_settings),
+    viewSettings,
     ...(tts_packs ? { ttsPacks: JSON.parse(tts_packs) } : {}),
+    readestPosition: {
+      revision: updated_at ?? null,
+      cloudLocation: location ?? undefined,
+      cloudXpointer: xpointer || undefined,
+      cloudReferencePageCount: viewSettings?.referencePageCount ?? 0,
+    },
     updatedAt: new Date(updated_at!).getTime(),
   } as BookConfig;
 };
@@ -101,12 +109,16 @@ export const transformBookToDB = (book: unknown, userId: string): DBBook => {
     updatedAt,
     deletedAt,
     uploadedAt,
+    nasArchiveOwnerId,
   } = book as Book;
+  const nasPath = metadata?.nasArchivePath;
+  const nasSource = nasArchiveOwnerId === userId && isNasArchiveReference(nasPath) &&
+    hash === getNasArchiveBookHash(nasPath, userId) && format === 'CBZ';
 
   return {
     user_id: userId,
     book_hash: hash,
-    meta_hash: metaHash,
+    meta_hash: nasSource ? undefined : metaHash,
     format,
     title: sanitizeString(title)!,
     author: sanitizeString(author)!,
@@ -129,7 +141,7 @@ export const transformBookToDB = (book: unknown, userId: string): DBBook => {
     created_at: new Date(createdAt ?? Date.now()).toISOString(),
     updated_at: new Date(updatedAt ?? Date.now()).toISOString(),
     deleted_at: deletedAt ? new Date(deletedAt).toISOString() : null,
-    uploaded_at: uploadedAt ? new Date(uploadedAt).toISOString() : null,
+    uploaded_at: !nasSource && uploadedAt ? new Date(uploadedAt).toISOString() : null,
   };
 };
 
@@ -199,6 +211,16 @@ export const transformBookFromDB = (dbBook: DBBook): Book => {
   // rides in metadata and is rebuilt here along with the badge fields.
   if (book.format === 'ABS') {
     restoreAbsBookFields(book);
+  }
+  const path = book.metadata?.nasArchivePath;
+  if (book.format === 'CBZ' && dbBook.user_id && isNasArchiveReference(path) &&
+      book.hash === getNasArchiveBookHash(path, dbBook.user_id)) {
+    const url = resolveNasArchiveReference(path);
+    if (url) {
+      book.url = url;
+      book.nasArchiveOwnerId = dbBook.user_id;
+      book.metaHash = undefined;
+    }
   }
   return book;
 };

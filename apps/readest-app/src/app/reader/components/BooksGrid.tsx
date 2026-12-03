@@ -1,3 +1,6 @@
+import { useLibraryStore } from '@/store/libraryStore';
+import { isNasArchiveBook } from '@/utils/nasBooks';
+import { transferManager } from '@/services/transferManager';
 import clsx from 'clsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -8,7 +11,7 @@ import { useSettingsStore } from '@/store/settingsStore';
 import { useReaderStore } from '@/store/readerStore';
 import { useReaderProgressStore } from '@/store/readerProgressStore';
 import { useSidebarStore } from '@/store/sidebarStore';
-import { useBookDataStore } from '@/store/bookDataStore';
+import { flushPendingLibrarySave, useBookDataStore } from '@/store/bookDataStore';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useDrag } from '@/hooks/useDrag';
 import { getGridTemplate, getInsetEdges } from '@/utils/grid';
@@ -176,6 +179,29 @@ const BookCellInner: React.FC<BookCellProps> = ({
   const bookData = getBookData(bookKey);
   const config = getConfig(bookKey);
   const { book, bookDoc } = bookData || {};
+  const nasHash = book && isNasArchiveBook(book) ? book.hash : undefined;
+  const { envConfig } = useEnv();
+  const reading = useReaderProgressStore((state) => !!nasHash && !!state.progresses[bookKey]?.location);
+  useEffect(() => {
+    if (!nasHash || !reading) return;
+    const queue = async () => {
+      const { library, hashIndex } = useLibraryStore.getState();
+      const index = hashIndex.get(nasHash);
+      if (index === undefined || library[index]?.deletedAt) {
+        const config = useBookDataStore.getState().getConfig(bookKey);
+        if (!config?.progress) return;
+        const settings = useSettingsStore.getState().settings;
+        await useBookDataStore.getState().saveConfig(envConfig, bookKey, config, settings);
+      }
+      await flushPendingLibrarySave();
+      await transferManager.waitUntilReady();
+      const current = useLibraryStore.getState().getBookByHash(nasHash);
+      if (current && !current.deletedAt && !current.downloadedAt) {
+        transferManager.queueDownload(current, 10, true);
+      }
+    };
+    void queue().catch((error) => console.warn('Failed to queue NAS download:', error));
+  }, [bookKey, envConfig, nasHash, reading]);
 
   // viewInsets/contentInsets stay stable while the user is just turning pages
   // (margins are unchanged) but update when a margin setting changes — even

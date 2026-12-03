@@ -1,3 +1,4 @@
+import { isNasArchiveBook } from '@/utils/nasBooks';
 import { AppService, FileSystem, BaseDir, DeleteAction } from '@/types/system';
 import { Book } from '@/types/book';
 import {
@@ -298,6 +299,8 @@ export async function downloadBookCovers(
   localBooksDir: string,
   books: Book[],
 ): Promise<void> {
+  books = books.filter((book) => !isNasArchiveBook(book));
+  if (!books.length) return;
   const booksLfps = new Map(
     books.map((book) => {
       const lfp = getCoverFilename(book);

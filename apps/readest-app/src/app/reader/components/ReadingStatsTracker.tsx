@@ -107,7 +107,7 @@ export default function ReadingStatsTracker({ bookKey }: { bookKey: string }) {
   };
 
   const pushToAllTargets = (db: StatisticsDb, closing = false) => {
-    if (syncEnabled()) runBestEffort(pushStats(db, new SyncClient()));
+    if (syncEnabled()) runBestEffort(pushStats(db, new SyncClient(), appService ?? undefined));
     const bookOrbitPush = bookOrbitStatsPush(db);
     if (bookOrbitPush) runBestEffort(bookOrbitPush);
     const grimmoryPush = grimmoryStatsPush(db, closing);

@@ -7,7 +7,24 @@ interface UseLongPressOptions {
   onCancel?: () => void;
   threshold?: number;
   moveThreshold?: number;
+  touch?: {
+    threshold: number;
+    moveThreshold: number;
+    contextMenuTriggersLongPress?: boolean;
+  };
 }
+
+interface Press {
+  pointerId: number;
+  x: number;
+  y: number;
+  moveThreshold: number;
+  triggered: boolean;
+}
+
+const movedTooFar = (press: Press, e: React.PointerEvent) =>
+  Math.abs(e.clientX - press.x) > press.moveThreshold ||
+  Math.abs(e.clientY - press.y) > press.moveThreshold;
 
 interface UseLongPressResult {
   pressing: boolean;
@@ -30,148 +47,143 @@ export const useLongPress = (
     onCancel,
     threshold = 500,
     moveThreshold = 10,
+    touch,
   }: UseLongPressOptions,
   deps: React.DependencyList,
 ): UseLongPressResult => {
   const [pressing, setPressing] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout>>(null);
   const pressDelayRef = useRef<ReturnType<typeof setTimeout>>(null);
-  const startPosRef = useRef<{ x: number; y: number } | null>(null);
-  const pointerId = useRef<number | null>(null);
-  const hasPointerEventsRef = useRef(false);
-  const pointerEventTimeoutRef = useRef<ReturnType<typeof setTimeout>>(null);
-  const isLongPressTriggered = useRef(false);
+  const pressRef = useRef<Press | null>(null);
+  const lastPressWasTouch = useRef(false);
+  const touchLongPressHandled = useRef(false);
+  const onLongPressRef = useRef(onLongPress);
+
+  useEffect(() => {
+    onLongPressRef.current = onLongPress;
+  }, [onLongPress]);
+
+  const stopTimers = useCallback(() => {
+    if (timerRef.current !== null) clearTimeout(timerRef.current);
+    if (pressDelayRef.current !== null) clearTimeout(pressDelayRef.current);
+    timerRef.current = null;
+    pressDelayRef.current = null;
+  }, []);
 
   const reset = useCallback(() => {
+    pressRef.current = null;
+    stopTimers();
     setPressing(false);
-    isLongPressTriggered.current = false;
-    startPosRef.current = null;
-    pointerId.current = null;
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-    }
-    if (pressDelayRef.current) {
-      clearTimeout(pressDelayRef.current);
-      pressDelayRef.current = null;
-    }
-  }, []);
+  }, [stopTimers]);
+
+  const triggerLongPress = useCallback(() => {
+    const press = pressRef.current;
+    if (!press || press.triggered) return;
+    press.triggered = true;
+    touchLongPressHandled.current = lastPressWasTouch.current;
+    stopTimers();
+    setPressing(false);
+    onLongPressRef.current?.();
+  }, [stopTimers]);
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent) => {
-      if (e.pointerType === 'mouse' && e.button !== 0) {
-        return;
-      }
-
-      hasPointerEventsRef.current = true;
-      if (pointerEventTimeoutRef.current) {
-        clearTimeout(pointerEventTimeoutRef.current);
-      }
-
-      pointerId.current = e.pointerId;
-      startPosRef.current = { x: e.clientX, y: e.clientY };
-      isLongPressTriggered.current = false;
+      if (pressRef.current || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      const isTouch = e.pointerType === 'touch';
+      const touchOptions = isTouch ? touch : undefined;
+      lastPressWasTouch.current = isTouch;
+      touchLongPressHandled.current = false;
+      pressRef.current = {
+        pointerId: e.pointerId,
+        x: e.clientX,
+        y: e.clientY,
+        moveThreshold: touchOptions?.moveThreshold ?? moveThreshold,
+        triggered: false,
+      };
 
       pressDelayRef.current = setTimeout(() => {
         setPressing(true);
       }, 100);
 
-      timerRef.current = setTimeout(() => {
-        if (startPosRef.current) {
-          isLongPressTriggered.current = true;
-          onLongPress?.();
-          setPressing(false);
-        }
-      }, threshold);
+      timerRef.current = setTimeout(triggerLongPress, touchOptions?.threshold ?? threshold);
     },
-    [onLongPress, threshold],
+    [moveThreshold, threshold, touch, triggerLongPress],
   );
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent) => {
-      if (e.pointerId !== pointerId.current || !startPosRef.current) return;
-
-      const deltaX = Math.abs(e.clientX - startPosRef.current.x);
-      const deltaY = Math.abs(e.clientY - startPosRef.current.y);
-
-      if (deltaX > moveThreshold || deltaY > moveThreshold) {
+      const press = pressRef.current;
+      if (press?.pointerId === e.pointerId && movedTooFar(press, e)) {
         onCancel?.();
         reset();
       }
     },
-    [moveThreshold, onCancel, reset],
+    [onCancel, reset],
   );
 
   const handlePointerUp = useCallback(
     (e: React.PointerEvent) => {
-      if (e.pointerId !== pointerId.current) return;
+      const press = pressRef.current;
+      if (!press || e.pointerId !== press.pointerId) return;
 
-      if (!isLongPressTriggered.current && startPosRef.current) {
-        const deltaX = Math.abs(e.clientX - startPosRef.current.x);
-        const deltaY = Math.abs(e.clientY - startPosRef.current.y);
-
-        if (deltaX <= moveThreshold && deltaY <= moveThreshold) {
-          onTap?.();
-        }
-      }
-
+      const shouldTap = !press.triggered && !movedTooFar(press, e);
       reset();
-
-      pointerEventTimeoutRef.current = setTimeout(() => {
-        hasPointerEventsRef.current = false;
-      }, 200);
+      if (shouldTap) onTap?.();
     },
-    [onTap, moveThreshold, reset],
+    [onTap, reset],
   );
 
   const handleCancel = useCallback(
     (e: React.PointerEvent) => {
-      if (e.pointerId !== pointerId.current) return;
+      if (e.pointerId !== pressRef.current?.pointerId) return;
       onCancel?.();
       reset();
-
-      pointerEventTimeoutRef.current = setTimeout(() => {
-        hasPointerEventsRef.current = false;
-      }, 200);
     },
     [onCancel, reset],
   );
 
-  const handleClick = useCallback(() => {
-    // This is only for aria activation, if the user has used pointer events, we ignore the click event
-    if (!hasPointerEventsRef.current) {
-      onTap?.();
-    }
-  }, [onTap]);
+  const handleClick = useCallback(
+    (e: React.MouseEvent) => {
+      // Keyboard and assistive activation can dispatch click without a pointerup.
+      if (e.detail === 0 && !(e.nativeEvent as PointerEvent).pointerType) onTap?.();
+    },
+    [onTap],
+  );
 
   const handleContextMenu = useCallback(
     (e: React.MouseEvent) => {
-      // A touch long press produces two independent signals: our own timer and
-      // the WebView's native `contextmenu`. Callers wire both to the same
-      // action, so only the first one to arrive may run it. `contextmenu`
-      // arriving first cancels the timer through reset() below; when the timer
-      // won the race it has already fired for this press, and running
-      // onContextMenu too would toggle the item twice (issue #5596).
-      const handledByTimer = isLongPressTriggered.current;
+      const native = e.nativeEvent as MouseEvent & {
+        pointerType?: string;
+        sourceCapabilities?: { firesTouchEvents: boolean };
+      };
+      const isTouchMenu =
+        native.pointerType === 'touch' ||
+        (native.sourceCapabilities?.firesTouchEvents ??
+          (native.pointerType === undefined && e.button === 0 && lastPressWasTouch.current));
+
+      // A WebView can send contextmenu before or after pointerup. Use the
+      // active press so the native long-press signal cannot select twice.
+      if (isTouchMenu && (touch || touchLongPressHandled.current)) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (touch?.contextMenuTriggersLongPress && lastPressWasTouch.current) triggerLongPress();
+        return;
+      }
+
       if (onContextMenu) {
         e.preventDefault();
         e.stopPropagation();
-        if (!handledByTimer) {
-          setTimeout(() => {
-            onContextMenu(e);
-          }, 100);
-        }
+        setTimeout(() => {
+          onContextMenu(e);
+        }, 100);
+        reset();
       }
-      reset();
     },
-    [onContextMenu, reset],
+    [onContextMenu, reset, touch, triggerLongPress],
   );
 
   useEffect(() => {
-    return () => {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-      }
-    };
+    return stopTimers;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 

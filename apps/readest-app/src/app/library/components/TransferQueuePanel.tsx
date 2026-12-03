@@ -1,3 +1,4 @@
+import { isNasArchiveBook } from '@/utils/nasBooks';
 import clsx from 'clsx';
 import React, { useState } from 'react';
 import {
@@ -217,7 +218,7 @@ const TransferQueuePanel: React.FC = () => {
   // Feed books are fileless (#5307): sweeping them into "Upload All" only fills
   // the queue with transfers that can never resolve a source.
   const booksToUpload = getVisibleLibrary().filter(
-    (book) => book.downloadedAt && !book.uploadedAt && !isFeedBook(book),
+    (book) => book.downloadedAt && !book.uploadedAt && !isFeedBook(book) && !isNasArchiveBook(book),
   );
   const downloadAllowed = readestStorageActive || getActiveFileSyncBackends(settings).length > 0;
   const booksToDownload = downloadAllowed

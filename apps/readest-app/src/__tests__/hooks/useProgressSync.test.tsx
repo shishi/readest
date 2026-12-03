@@ -169,6 +169,7 @@ vi.mock('@/utils/event', () => ({
 
 import { useProgressSync } from '@/app/reader/hooks/useProgressSync';
 import { SYNC_PROGRESS_INTERVAL_SEC } from '@/services/constants';
+import type { BookConfig } from '@/types/book';
 import { getXPointerFromCFI } from '@/utils/xcfi';
 
 const flushAutoSync = async () => {
@@ -195,6 +196,8 @@ beforeEach(() => {
   h.book.format = 'PDF';
   h.config.location = 'cfi-loc';
   h.config.updatedAt = 1000;
+  delete (h.config as BookConfig).readestPosition;
+  delete (h.config as BookConfig).viewSettings;
   h.state.syncedConfigs = [];
   h.state.progress = { location: 'cfi-loc' };
   h.state.viewSettings = { proofreadRules: [] };
@@ -323,6 +326,93 @@ describe('useProgressSync', () => {
     await advance(0);
 
     expect(h.view.goTo).toHaveBeenCalledWith('epubcfi(/6/24!/4/20/1:58)');
+  });
+
+  test('follows a rewind saved by another device after the current position', async () => {
+    (h.config as BookConfig).readestPosition = { revision: 'iPhone version', location: 'cfi-loc' };
+    const earlier = 'epubcfi(/6/24!/4/20/1:58)';
+    h.cfiCompareMock.mockReturnValue(1);
+    h.state.syncedConfigs = [
+      {
+        bookHash: 'h1',
+        location: earlier,
+        readestPosition: { revision: 'Android version', location: earlier },
+        updatedAt: 3000,
+      },
+    ];
+    renderHook(() => useProgressSync('h1-view1'));
+    await advance(0);
+    expect(h.view.goTo).toHaveBeenCalledWith(earlier);
+  });
+
+  test('keeps an offline reading move when the cloud position is unchanged', async () => {
+    (h.config as BookConfig).readestPosition = { revision: 'iPhone version', location: 'old-cfi' };
+    h.cfiCompareMock.mockReturnValue(-1);
+    h.state.syncedConfigs = [
+      { bookHash: 'h1', location: 'old-cfi', readestPosition: { revision: 'iPhone version' } },
+    ];
+    renderHook(() => useProgressSync('h1-view1'));
+    await advance(0);
+    expect(h.view.goTo).not.toHaveBeenCalled();
+    await flushAutoSync();
+    expect(h.syncConfigsMock).toHaveBeenCalledWith(
+      [expect.objectContaining({ readestPositionBase: 'iPhone version' })],
+      'h1',
+      'm1',
+      'push',
+    );
+  });
+
+  test('records the version of a cloud row whose reading position was cleared', async () => {
+    h.state.syncedConfigs = [
+      { bookHash: 'h1', readestPosition: { revision: 'cleared version' }, updatedAt: 3000 },
+    ];
+    renderHook(() => useProgressSync('h1-view1'));
+    await advance(0);
+    expect(h.setConfigMock).toHaveBeenCalledWith('h1-view1', {
+      readestPosition: { revision: 'cleared version', location: 'cfi-loc' },
+    });
+    expect(h.view.goTo).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    [100, 200, 200],
+    [120, 100, 120],
+  ])('merges a setting while the reader has no view settings (local %i, cloud %i)', async (localCount, cloudCount, expectedCount) => {
+    const config = h.config as BookConfig;
+    config.readestPosition = {
+      revision: 'old version',
+      location: config.location,
+      cloudLocation: config.location,
+      cloudReferencePageCount: 100,
+    };
+    config.viewSettings = { referencePageCount: localCount };
+    config.updatedAt = 4000;
+    h.state.viewSettings = null;
+    h.state.syncedConfigs = [
+      {
+        bookHash: 'h1',
+        location: config.location,
+        readestPosition: {
+          revision: 'new version',
+          cloudLocation: config.location,
+          cloudReferencePageCount: cloudCount,
+        },
+        updatedAt: 3000,
+        viewSettings: { referencePageCount: cloudCount },
+      },
+    ];
+    renderHook(() => useProgressSync('h1-view1'));
+    await advance(0);
+    expect(h.saveConfigMock).toHaveBeenCalledWith(
+      expect.anything(),
+      'h1-view1',
+      expect.objectContaining({
+        readestPosition: expect.objectContaining({ revision: 'new version' }),
+        viewSettings: expect.objectContaining({ referencePageCount: expectedCount }),
+      }),
+      expect.anything(),
+    );
   });
 
   test('navigates to the synced location when the local config has no location yet', async () => {

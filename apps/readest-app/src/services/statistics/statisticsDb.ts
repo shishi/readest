@@ -21,7 +21,7 @@ interface BookRow extends DatabaseRow {
   pages: number;
 }
 
-type CursorKey = 'push' | 'pull' | 'bookorbit-push' | `grimmory-push:${string}`;
+type CursorKey = 'push' | 'pull' | 'bookorbit-push' | `grimmory-push:${string}` | `cloud-${'push' | 'pull'}:${string}`;
 
 // Readest caps one page visit at this, so a longer event spans several pages
 // (a CrossPoint session recorded in whole percents) and says nothing about pace.
@@ -292,12 +292,15 @@ export class StatisticsDb {
   /** Events with start_time > cursor, joined to their md5, for pushing. */
   async getEventsForPush(
     sinceStartTime: number,
+    scope?: 'ordinary' | 'nas',
   ): Promise<{ events: PageStatEvent[]; books: StatBook[] }> {
+    const scopeFilter = scope === 'nas' ? " AND b.md5 GLOB 'nas_*'"
+      : scope === 'ordinary' ? " AND b.md5 NOT GLOB 'nas_*'" : '';
     const rows = await this.db.select<DatabaseRow>(
       `SELECT b.md5 AS bookMd5, b.title AS title, b.authors AS authors,
               p.page AS page, p.start_time AS startTime, p.duration AS duration, p.total_pages AS totalPages
        FROM page_stat_data p JOIN book b ON b.id = p.id_book
-       WHERE p.start_time > ?
+       WHERE p.start_time > ?${scopeFilter}
        ORDER BY p.start_time ASC`,
       [sinceStartTime],
     );

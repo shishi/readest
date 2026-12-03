@@ -4,6 +4,8 @@ import { EnvConfigType, isTauriAppPlatform } from '@/services/environment';
 import { BOOK_UNGROUPED_NAME } from '@/services/constants';
 import { md5Fingerprint } from '@/utils/md5';
 import { isMainAppWindow } from '@/utils/window';
+import { getNasArchivePreview } from '@/services/opds/nasArchivePreview';
+import { canViewNasArchiveBook, readNasArchiveAccount } from '@/utils/nasBooks';
 
 interface LibraryState {
   library: Book[]; // might contain deleted books
@@ -95,7 +97,9 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   getBookByHash: (hash: string) => {
     const { library, hashIndex } = get();
     const idx = hashIndex.get(hash);
-    return idx !== undefined ? library[idx] : undefined;
+    const stored = idx === undefined ? undefined : library[idx];
+    const book = stored && canViewNasArchiveBook(stored, readNasArchiveAccount()) ? stored : undefined;
+    return book && !book.deletedAt ? book : getNasArchivePreview(hash) ?? book;
   },
 
   setCurrentBookshelf: (bookshelf: Book[]) => {
@@ -106,6 +110,10 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   setCheckLastOpenBooks: (check) => set({ checkLastOpenBooks: check }),
   setCheckPendingLaunchLink: (check) => set({ checkPendingLaunchLink: check }),
   setLibrary: (books) => {
+    const account = readNasArchiveAccount();
+    if (books.some((book) => !canViewNasArchiveBook(book, account))) {
+      books = books.filter((book) => canViewNasArchiveBook(book, account));
+    }
     const coverThumbnails = new Map(get().coverThumbnails);
     const liveCoverHashes = new Map(
       books.filter((book) => !book.deletedAt).map((book) => [book.hash, book.coverHash ?? null]),
@@ -142,8 +150,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   updateBookProgress: (hash, progress, readingStatus) => {
     const { library, hashIndex } = get();
     const idx = hashIndex.get(hash);
-    if (idx === undefined) return;
-    const book = library[idx]!;
+    const book = get().getBookByHash(hash);
+    if (!book) return;
     const statusChanged = readingStatus !== book.readingStatus;
     const updatedBook: Book = {
       ...book,
@@ -152,6 +160,10 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       readingStatusUpdatedAt: statusChanged ? Date.now() : book.readingStatusUpdatedAt,
       updatedAt: Date.now(),
     };
+    if (idx === undefined || library[idx] !== book) {
+      Object.assign(book, updatedBook);
+      return;
+    }
     const newLibrary = library.slice();
     newLibrary[idx] = updatedBook;
     set({

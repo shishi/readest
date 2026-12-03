@@ -102,6 +102,7 @@ export interface ImportBookOptions {
 export interface Book {
   // if Book is a remote book we just lazy load the book content via url
   url?: string;
+  nasArchiveOwnerId?: string;
   // if Book is a transient local book we can load the book content via filePath
   filePath?: string;
   // Other on-disk paths that resolved to this same book — a watched folder
@@ -760,6 +761,19 @@ export interface BookConfig {
   panX?: number;
 
   lastSyncedAtConfig?: number;
+  readestPositionBase?: string | null;
+  readestPosition?: {
+    revision: string | null;
+    location?: string;
+    cloudLocation?: string;
+    cloudXpointer?: string;
+    cloudReferencePageCount?: number;
+  };
+  pendingReadestPosition?: {
+    location: string;
+    xpointer?: string;
+    progress?: BookConfig['progress'];
+  };
   lastSyncedAtNotes?: number;
   lastPushedAtConfig?: number;
   lastPushedAtNotes?: number;

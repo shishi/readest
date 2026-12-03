@@ -1,3 +1,6 @@
+import { isSyncCategoryEnabled } from '@/services/sync/syncCategories';
+import { isNasArchiveBook, readNasArchiveAccount } from '@/utils/nasBooks';
+import { canAdoptCloudBook } from '@/services/sync/cloudBookAvailability';
 import { useCallback, useEffect, useRef } from 'react';
 import { Book } from '@/types/book';
 import { useSync } from '@/hooks/useSync';
@@ -208,8 +211,20 @@ export const useBooksSync = () => {
 
   useEffect(() => {
     if (!user || !useSyncInited || !libraryLoaded) return;
-    pullLibrary();
-  }, [user, useSyncInited, libraryLoaded, pullLibrary]);
+    void pullLibrary();
+    if (!isReadestCloudEnabled(useSettingsStore.getState().settings)) return;
+    const refreshVisibleLibrary = () => {
+      if (document.visibilityState !== 'visible' || isPullingRef.current) return;
+      isPullingRef.current = true;
+      void syncBooks([], 'pull').finally(releaseSyncLock);
+    };
+    document.addEventListener('visibilitychange', refreshVisibleLibrary);
+    window.addEventListener('online', refreshVisibleLibrary);
+    return () => {
+      document.removeEventListener('visibilitychange', refreshVisibleLibrary);
+      window.removeEventListener('online', refreshVisibleLibrary);
+    };
+  }, [user, useSyncInited, libraryLoaded, pullLibrary, syncBooks, releaseSyncLock]);
 
   const updateLibrary = useCallback(async () => {
     if (!syncedBooks?.length) return;
@@ -249,7 +264,7 @@ export const useBooksSync = () => {
     // refreshed (the loop mutates coverDownloadedAt).
     const oldBooksNeedsDownload = oldBooks.filter((book) => {
       const matchingBook = syncedByHash.get(book.hash);
-      return !!matchingBook && needsCoverRefresh(book, matchingBook);
+      return !isNasArchiveBook(book) && !!matchingBook && needsCoverRefresh(book, matchingBook);
     });
     const coverRefreshHashes = new Set(oldBooksNeedsDownload.map((book) => book.hash));
 
@@ -263,6 +278,10 @@ export const useBooksSync = () => {
           matchingBook.updatedAt >= oldBook.updatedAt
             ? { ...oldBook, ...matchingBook, syncedAt: Date.now() }
             : { ...matchingBook, ...oldBook, syncedAt: Date.now() };
+        if (isNasArchiveBook(mergedBook)) {
+          if (oldBook.downloadedAt) mergedBook.sourceTitle = oldBook.sourceTitle || oldBook.title;
+          if (!isSyncCategoryEnabled('progress')) mergedBook.progress = oldBook.progress;
+        }
         // Status is resolved by its own timestamp, independent of the row's
         // updatedAt (which page-turn progress dominates) — see #4634.
         const status = pickFresherReadingStatus(oldBook, matchingBook);
@@ -330,17 +349,9 @@ export const useBooksSync = () => {
     appService?.saveLibraryBooks(updatedLibrary);
 
     const bookHashesInLibrary = new Set(updatedLibrary.map((book) => book.hash));
-    // `uploadedAt` gates adoption so a peer never shelves a book whose file it
-    // cannot fetch. A feed book has no file to fetch — it is rebuilt from
-    // `metadata.feedUrl` — so it would never pass that gate and the
-    // subscription stayed stuck on the device that added it (issue #5307). An
-    // ABS book is fileless for the same reason: it streams from the
-    // Audiobookshelf server named in its `abs://` filePath.
+    const account = readNasArchiveAccount();
     const newBooks = cloudBooks.filter(
-      (newBook) =>
-        !bookHashesInLibrary.has(newBook.hash) &&
-        (newBook.uploadedAt || isFeedBook(newBook) || isAudiobook(newBook)) &&
-        !newBook.deletedAt,
+      (newBook) => !bookHashesInLibrary.has(newBook.hash) && canAdoptCloudBook(newBook, account),
     );
 
     const processNewBook = async (newBook: Book) => {
@@ -365,6 +376,7 @@ export const useBooksSync = () => {
       if (newBook.metadata?.language) {
         newBook.primaryLanguage = getPrimaryLanguage(newBook.metadata.language);
       }
+      if (isNasArchiveBook(newBook) && !isSyncCategoryEnabled('progress')) newBook.progress = undefined;
       newBook.syncedAt = Date.now();
       updatedLibrary.push(newBook);
     };

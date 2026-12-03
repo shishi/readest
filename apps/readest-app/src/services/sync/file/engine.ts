@@ -1,6 +1,7 @@
 import { Book, BookConfig, BookNote } from '@/types/book';
 import type { ProgressHandler } from '@/utils/transfer';
 import { isAudiobook } from '@/utils/audiobook';
+import { isNasArchiveBook } from '@/utils/nasBooks';
 import { FileHead, FileSyncError, FileSyncProvider } from './provider';
 import { LocalStore } from './localStore';
 import {
@@ -551,7 +552,8 @@ export class FileSyncEngine {
    * Single-book failures are caught and counted so one bad apple never aborts
    * the rest of the library.
    */
-  async syncLibrary(books: Book[], options: SyncLibraryOptions): Promise<SyncLibraryResult> {
+  async syncLibrary(library: Book[], options: SyncLibraryOptions): Promise<SyncLibraryResult> {
+    const books = library.filter((book) => !isNasArchiveBook(book));
     const result: SyncLibraryResult = {
       totalBooks: books.length,
       configsUploaded: 0,

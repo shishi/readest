@@ -28,6 +28,7 @@ import {
 } from '@/utils/book';
 import type { BookNav } from '@/services/nav';
 import { partialMD5, md5 } from '@/utils/md5';
+import { getNasArchiveCoverUrl, isNasArchiveBook } from '@/utils/nasBooks';
 import { getBaseFilename, getFilename, stripDuplicateMarker } from '@/utils/path';
 import { BookDoc, DocumentLoader } from '@/libs/document';
 import { hasMediaOverlays } from '@/services/tts/mediaOverlay';
@@ -94,6 +95,7 @@ export function buildBookLookupIndex(books: Book[], osPlatform?: OsPlatform): Bo
   const byFilePath = new Map<string, Book>();
   for (const book of books) {
     byHash.set(book.hash, book);
+    if (isNasArchiveBook(book)) continue;
     if (book.metaHash && !book.deletedAt) {
       const key = `${book.metaHash}:${book.format}`;
       const list = byMetaKey.get(key);
@@ -305,9 +307,9 @@ export async function getCachedImageUrl(ctx: CoverContext, pathOrUrl: string): P
 }
 
 export async function generateCoverImageUrl(ctx: CoverContext, book: Book): Promise<string> {
-  return ctx.appPlatform === 'web'
-    ? await getCoverImageBlobUrl(ctx, book)
-    : getCoverImageUrl(ctx, book);
+  if (ctx.appPlatform !== 'web') return getCoverImageUrl(ctx, book);
+  const cover = await getCoverImageBlobUrl(ctx, book);
+  return cover.startsWith('blob:') ? cover : getNasArchiveCoverUrl(book.url) ?? cover;
 }
 
 function imageToArrayBuffer(
@@ -444,7 +446,9 @@ export async function mergeBooks(
           b.format === book.format &&
           (b.metaHash === book.metaHash || (!!stableHash && getStableBookHash(b) === stableHash)),
       );
-  const duplicates = [...new Set(candidates)].filter((b) => !b.deletedAt && b !== book);
+  const duplicates = [...new Set(candidates)].filter(
+    (b) => !b.deletedAt && b !== book && !isNasArchiveBook(b),
+  );
   if (duplicates.length === 0) return undefined;
 
   const allCandidates = [book, ...duplicates];
@@ -778,7 +782,9 @@ export async function importBook(
         const metaKey = `${metaHash}:${format}`;
         let firstMatch = lookupIndex
           ? (lookupIndex.byMetaKey.get(metaKey) ?? []).find((b) => !b.deletedAt)
-          : books.find((b) => b.metaHash === metaHash && b.format === format && !b.deletedAt);
+          : books.find(
+              (b) => b.metaHash === metaHash && b.format === format && !b.deletedAt && !isNasArchiveBook(b),
+            );
         // The metaHash of a calibre-built file moves with every export, so a
         // re-downloaded update of a book already in the library misses above
         // (issue #5959). Retry on the hash that leaves those throwaway
@@ -788,7 +794,7 @@ export async function importBook(
           firstMatch = lookupIndex
             ? (lookupIndex.byStableKey.get(stableKey) ?? []).find((b) => !b.deletedAt)
             : books.find(
-                (b) => !b.deletedAt && b.format === format && getStableBookHash(b) === stableHash,
+                (b) => !b.deletedAt && b.format === format && !isNasArchiveBook(b) && getStableBookHash(b) === stableHash,
               );
         }
         if (firstMatch) {

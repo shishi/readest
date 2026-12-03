@@ -344,7 +344,7 @@ export class TtsStatsRecorder {
     const token = await getAccessToken().catch(() => null);
     if (!token) return;
     try {
-      await pushStats(db, new SyncClient());
+      await pushStats(db, new SyncClient(), await env.getAppService());
     } catch (err) {
       console.warn('[stats] failed to push TTS listening events:', err);
     }

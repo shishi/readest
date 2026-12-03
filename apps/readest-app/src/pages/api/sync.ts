@@ -1,3 +1,4 @@
+import { canAccessNasHistoryHash } from '@/utils/nasBooks';
 import { mergeTTSPacks, type TTSPacks } from '@/utils/ttsPacks';
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { NextRequest, NextResponse } from 'next/server';
@@ -803,6 +804,21 @@ export async function POST(req: NextRequest) {
   const supabase = createSupabaseClient(token);
   const body = await req.json();
   const { books = [], configs = [], notes = [], statBooks = [], statPages = [] } = body as SyncData;
+  const hasDifferentNasOwner = [...books, ...configs, ...notes].some((record) => {
+    const { nasArchiveOwnerId, hash, bookHash } = record as {
+      nasArchiveOwnerId?: string;
+      hash?: string;
+      bookHash?: string;
+    };
+    return (nasArchiveOwnerId !== undefined && nasArchiveOwnerId !== user.id) ||
+      !canAccessNasHistoryHash(hash ?? bookHash ?? '', user.id);
+  });
+  const hasDifferentNasStats = [...statBooks, ...statPages].some(
+    ({ book_hash }) => !canAccessNasHistoryHash(book_hash, user.id),
+  );
+  if (hasDifferentNasOwner || hasDifferentNasStats) {
+    return NextResponse.json({ error: 'The active account changed' }, { status: 403 });
+  }
 
   const BATCH_SIZE = 100;
   const upsertRecords = async (
@@ -894,6 +910,80 @@ export async function POST(req: NextRequest) {
         const key = primaryKeys.map((pk) => original[pk]).join('|');
         const serverData = serverRecordsMap.get(key);
 
+        if (table === 'book_configs') {
+          const { readestPositionBase, updatedAt } = original as unknown as BookConfig;
+          const config = dbRec as DBBookConfig;
+          const packOnly = updatedAt === 0 && !!config.tts_packs && config.location === undefined;
+          if (readestPositionBase !== undefined || packOnly) {
+            let existing = serverData as (BookDataRecord & DBBookConfig) | undefined;
+            // One write and up to two rereads cover overlapping position and pack changes.
+            for (let attempt = 0; attempt < 3; attempt++) {
+              const revision = existing?.updated_at ?? null;
+              const metadataAlreadyStored =
+                existing &&
+                config.location === undefined &&
+                (config.meta_hash === undefined || config.meta_hash === existing.meta_hash) &&
+                (config.rsvp_position === undefined ||
+                  config.rsvp_position === existing.rsvp_position) &&
+                (config.search_config === undefined ||
+                  config.search_config === existing.search_config) &&
+                (config.view_settings === undefined ||
+                  config.view_settings === existing.view_settings);
+              const canWriteConfig = readestPositionBase === revision && !metadataAlreadyStored;
+              const packs = resolveTTSPacksMerge(config, existing ?? {});
+              if (!canWriteConfig && ((!packOnly && !existing) || !packs.changed)) break;
+              const next = {
+                ...config,
+                ...(packs.value ? { tts_packs: packs.value } : {}),
+                updated_at: new Date(
+                  packOnly ? 1 : Math.max(Date.now(), revision ? Date.parse(revision) + 1 : 0),
+                ).toISOString(),
+              };
+              const save = () => {
+                if (!existing) {
+                  return supabase
+                    .from('book_configs')
+                    .upsert(next, { onConflict: 'user_id,book_hash', ignoreDuplicates: true })
+                    .select();
+                }
+                const update = supabase
+                  .from('book_configs')
+                  .update(
+                    canWriteConfig
+                      ? keepOmittedConfigColumns(next, existing)
+                      : { tts_packs: packs.value },
+                  )
+                  .eq('user_id', user.id)
+                  .eq('book_hash', config.book_hash);
+                const version = revision
+                  ? update.eq('updated_at', revision)
+                  : update.is('updated_at', null);
+                return (
+                  existing.tts_packs == null
+                    ? version.is('tts_packs', null)
+                    : version.eq('tts_packs', JSON.stringify(existing.tts_packs))
+                ).select();
+              };
+              const { data: saved, error } = await save();
+              if (error) return { error: error.message };
+              if (saved?.length) {
+                existing = saved[0];
+                break;
+              }
+              const { data: current, error: readError } = await supabase
+                .from('book_configs')
+                .select()
+                .eq('user_id', user.id)
+                .eq('book_hash', config.book_hash);
+              if (readError) return { error: readError.message };
+              existing = current?.[0];
+              if (attempt === 2) return { error: 'Concurrent book config edits. Retry sync.' };
+            }
+            if (existing) batchAuthoritativeRecords.push(existing);
+            continue;
+          }
+        }
+
         if (!serverData) {
           const otherCopy = otherCopies.get(`${original.id}|${dbRec.meta_hash}`);
           if (otherCopy && !outranksCopy(dbRec, otherCopy)) {
@@ -923,6 +1013,9 @@ export async function POST(req: NextRequest) {
           if (table === 'books') {
             // `dbRec` is DBBook | DBBookConfig; in the 'books' branch it is always DBBook.
             const clientBook = dbRec as DBBook;
+            if (clientBook.progress === undefined && (original as { nasArchiveOwnerId?: string }).nasArchiveOwnerId) {
+              clientBook.progress = (serverData as unknown as DBBook).progress;
+            }
             // `serverData` is BookDataRecord but the DB row carries the status +
             // cover columns at runtime — widen the type without going through `unknown`.
             const serverBook = serverData as BookDataRecord &

@@ -123,6 +123,19 @@ describe('useBookTransferActions upload routing (issue #5062)', () => {
     expect(ok).toBe(true);
   });
 
+  it('does not upload an online NAS history item', async () => {
+    routing.backends = ['gdrive'];
+    const { result } = setup();
+    const book = makeBook({
+      format: 'CBZ',
+      url: `${window.location.origin}/nas-books/volume.cbz?dl`,
+    });
+
+    expect(await result.current.handleBookUpload(book)).toBe(false);
+    expect(runFileBookUpload).not.toHaveBeenCalled();
+    expect(queueUpload).not.toHaveBeenCalled();
+  });
+
   it('toasts "turn on a provider" and returns false when nothing is enabled', async () => {
     routing.readestEnabled = false;
     routing.backends = [];

@@ -1,3 +1,6 @@
+import type { AppService } from '@/types/system';
+import { getPrivateNasArchiveHashes } from '@/services/libraryService';
+import { canAccessNasHistoryHash, isNasHistoryHash, readNasArchiveAccount } from '@/utils/nasBooks';
 import type { StatisticsDb } from './statisticsDb';
 import type { SyncClient, StatPageRecord, StatBookRecord } from '@/libs/sync';
 import type { PageStatEvent, StatBook } from '@/types/statistics';
@@ -29,31 +32,49 @@ const PULL_PAGE = 1000;
  * advances per successful chunk, so an interrupted push (e.g. a 1000-event
  * backlog over flaky network) resumes from the last chunk rather than restarting.
  */
-export async function pushStats(stats: StatisticsDb, client: PushClient): Promise<void> {
-  const cursor = await stats.getCursor('push');
-  const { events, books } = await stats.getEventsForPush(cursor);
-  if (events.length === 0) return;
-  const bookByHash = new Map(books.map((b) => [b.bookMd5, b]));
-  let i = 0;
-  while (i < events.length) {
-    let end = Math.min(i + PUSH_CHUNK, events.length);
-    // Never split a start_time across chunks — advancing the push cursor past it
-    // would drop the remaining same-second events (e.g. split-view) on resume.
-    const lastStart = events[end - 1]!.startTime;
-    while (end < events.length && events[end]!.startTime === lastStart) end++;
-    const chunk = events.slice(i, end);
-    const seen = new Set<string>();
-    const chunkBooks: StatBookRecord[] = [];
-    for (const e of chunk) {
-      if (seen.has(e.bookMd5)) continue;
-      seen.add(e.bookMd5);
-      const b = bookByHash.get(e.bookMd5);
-      if (b) chunkBooks.push(toWireBook(b));
+export async function pushStats(
+  stats: StatisticsDb,
+  client: PushClient,
+  appService?: Pick<AppService, 'readFile'>,
+): Promise<void> {
+  const account = readNasArchiveAccount();
+  const deviceCursor = await stats.getCursor('push');
+  const nasKey = `cloud-push:${account}` as const;
+  const nasCursor = account ? await stats.getCursor(nasKey) : 0;
+  const [deviceRows, nasRows, privateNasHashes] = await Promise.all([
+    stats.getEventsForPush(deviceCursor, 'ordinary'),
+    account ? stats.getEventsForPush(nasCursor, 'nas') : undefined,
+    appService ? getPrivateNasArchiveHashes(appService, account) : new Set<string>(),
+  ]);
+  const books = [...deviceRows.books, ...(nasRows?.books ?? [])];
+  const bookByHash = new Map(books.map((book) => [book.bookMd5, book]));
+  const canSend = (event: PageStatEvent) => !privateNasHashes.has(event.bookMd5);
+  const ordinary = deviceRows.events.filter((event) => event.startTime > deviceCursor &&
+    !isNasHistoryHash(event.bookMd5) && canSend(event));
+  const nas = nasRows ? nasRows.events.filter((event) => event.startTime > nasCursor &&
+    isNasHistoryHash(event.bookMd5) && canAccessNasHistoryHash(event.bookMd5, account) && canSend(event)) : [];
+
+  const send = async (events: PageStatEvent[], key: 'push' | typeof nasKey) => {
+    let start = 0;
+    while (start < events.length) {
+      let end = Math.min(start + PUSH_CHUNK, events.length);
+      const lastStart = events[end - 1]!.startTime;
+      while (end < events.length && events[end]!.startTime === lastStart) end++;
+      const chunk = events.slice(start, end);
+      const hashes = new Set(chunk.map((event) => event.bookMd5));
+      const chunkBooks = [...hashes].flatMap((hash) => {
+        const book = bookByHash.get(hash);
+        return book ? [toWireBook(book)] : [];
+      });
+      if (readNasArchiveAccount() !== account) return;
+      await client.pushChanges({ statBooks: chunkBooks, statPages: chunk.map(toWirePage) });
+      await stats.setCursor(key, chunk[chunk.length - 1]!.startTime);
+      start = end;
     }
-    await client.pushChanges({ statBooks: chunkBooks, statPages: chunk.map(toWirePage) });
-    await stats.setCursor('push', chunk[chunk.length - 1]!.startTime);
-    i = end;
-  }
+  };
+
+  await send(ordinary, 'push');
+  await send(nas, nasKey);
 }
 
 /**
@@ -64,12 +85,21 @@ export async function pushStats(stats: StatisticsDb, client: PushClient): Promis
  * skips rows that share an `updated_at`.
  */
 export async function pullStats(stats: StatisticsDb, client: PullClient): Promise<void> {
+  const account = readNasArchiveAccount();
+  const nasKey = `cloud-pull:${account}` as const;
+  let deviceCursor = await stats.getCursor('pull');
+  let nasCursor = account ? await stats.getCursor(nasKey) : 0;
+  let since = account ? Math.min(deviceCursor, nasCursor) : deviceCursor;
   for (;;) {
-    const since = await stats.getCursor('pull');
+    if (readNasArchiveAccount() !== account) return;
     const res = await client.pullChanges(since, 'stats', undefined, undefined, PULL_PAGE);
-    const wireBooks = (res.statBooks ?? []) as StatBookRecord[];
-    const wirePages = (res.statPages ?? []) as StatPageRecord[];
-    if (wireBooks.length === 0 && wirePages.length === 0) break;
+    if (readNasArchiveAccount() !== account) return;
+    const fetchedBooks = (res.statBooks ?? []) as StatBookRecord[];
+    const fetchedPages = (res.statPages ?? []) as StatPageRecord[];
+    const wireBooks = fetchedBooks.filter((row) => canAccessNasHistoryHash(row.book_hash, account));
+    const wirePages = fetchedPages.filter((row) => canAccessNasHistoryHash(row.book_hash, account) &&
+      (row.updated_at_ms ?? 0) > (isNasHistoryHash(row.book_hash) ? nasCursor : deviceCursor));
+    if (!fetchedBooks.length && !fetchedPages.length) break;
     const books: StatBook[] = wireBooks.map((b) => ({
       bookMd5: b.book_hash,
       title: b.title,
@@ -93,9 +123,17 @@ export async function pullStats(stats: StatisticsDb, client: PullClient): Promis
     // Advance the cursor to the newest page-event updated_at_ms. Stop when a
     // page yields no further page-event progress (covers the empty-pages and
     // the all-books-no-pages cases, and guards against a stalled cursor).
-    const newest = wirePages.reduce((m, p) => Math.max(m, p.updated_at_ms ?? 0), since);
+    const newest = fetchedPages.reduce((m, p) => Math.max(m, p.updated_at_ms ?? 0), since);
     if (newest <= since) break;
-    await stats.setCursor('pull', newest);
+    if (newest > deviceCursor) {
+      deviceCursor = newest;
+      await stats.setCursor('pull', newest);
+    }
+    if (account && newest > nasCursor) {
+      nasCursor = newest;
+      await stats.setCursor(nasKey, newest);
+    }
+    since = newest;
   }
 }
 

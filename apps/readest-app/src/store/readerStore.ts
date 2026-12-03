@@ -1,3 +1,4 @@
+import { canViewNasArchiveBook, readNasArchiveAccount } from '@/utils/nasBooks';
 import { create } from 'zustand';
 
 import {
@@ -21,6 +22,8 @@ import {
   parsePseStreamFileName,
 } from '@/services/opds/pseStream';
 import type { FileSystem } from '@/types/system';
+import { closeNasArchivePreview } from '@/services/opds/nasArchivePreview';
+import { isNasArchiveBook } from '@/utils/nasBooks';
 import { isFeedBookUrl, parseFeedBookUrl } from '@/services/rss/feedBookUrl';
 import { openFeedBookDoc } from '@/services/rss/feedReader';
 import { computeBookNav, hydrateBookNav, isBookNavCacheCurrent, updateToc } from '@/services/nav';
@@ -187,7 +190,16 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
     const id = key.split('-')[0]!;
     if (Object.keys(get().viewStates).some((k) => k.split('-')[0] === id)) return;
     const book = useLibraryStore.getState().getBookByHash(id);
-    if (book && isAbsEbook(book)) useBookDataStore.getState().clearBookData(id);
+    closeNasArchivePreview(id);
+    if (isNasArchiveBook(book)) {
+      const previewFile = useBookDataStore.getState().getBookData(id)?.file;
+      if (previewFile && 'close' in previewFile && typeof previewFile.close === 'function') {
+        void previewFile.close();
+      }
+      useBookDataStore.getState().clearBookData(id);
+    } else if (book && isAbsEbook(book)) {
+      useBookDataStore.getState().clearBookData(id);
+    }
   },
   getViewState: (key: string) => get().viewStates[key] || null,
   // Closed books keep their keys but drop their view states; failed ones load again.
@@ -363,7 +375,11 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
       if (!bookDoc.metadata.title && file) {
         bookDoc.metadata.title = getBaseFilename(file.name);
       }
-      book.sourceTitle = formatTitle(bookDoc.metadata.title);
+      if (isNasArchiveBook(book)) {
+        book.sourceTitle ||= book.title;
+      } else {
+        book.sourceTitle = formatTitle(bookDoc.metadata.title);
+      }
       // Correct language codes mistakenly set with language names
       if (typeof bookDoc.metadata?.language === 'string') {
         if (bookDoc.metadata.language in SUPPORTED_LANGNAMES) {
@@ -397,6 +413,11 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
 
       const isFixedLayout =
         bookDoc.rendition?.layout === 'pre-paginated' || FIXED_LAYOUT_FORMATS.has(book.format);
+      if (!canViewNasArchiveBook(book, readNasArchiveAccount())) {
+        await bookDoc.destroy?.();
+        if (file && 'close' in file && typeof file.close === 'function') await file.close();
+        throw new Error('The active account changed');
+      }
       const newBookData: BookData = { id, book, file, config, bookDoc, docFormat, isFixedLayout };
       useBookDataStore.setState((state) => ({
         booksData: {

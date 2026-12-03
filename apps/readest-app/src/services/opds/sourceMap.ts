@@ -1,6 +1,7 @@
 import type { Book } from '@/types/book';
 import type { DatabaseService } from '@/types/database';
 import type { AppService } from '@/types/system';
+import { isSameOriginNasArchiveURL } from '@/utils/nasBooks';
 
 // One connection at a time. On web opds.db is a single OPFS file with one
 // exclusive access handle, and auto-download looks up and records sources for
@@ -50,15 +51,20 @@ export const findBookByOPDSSources = async (
   const sourceUrls = Array.from(new Set(input.sourceUrls.filter(Boolean)));
   if (!input.catalogId || sourceUrls.length === 0 || input.library.length === 0) return null;
 
+  const nasSourceUrls = sourceUrls.filter(isSameOriginNasArchiveURL);
+  const nasSourceMatch = nasSourceUrls.length > 0
+    ? `OR source_url IN (${nasSourceUrls.map(() => '?').join(', ')})`
+    : '';
   const rows = await withOPDSDb(appService, (db) =>
     db.select<{ book_hash: string }>(
       `
         SELECT book_hash
         FROM opds_source_mappings
-        WHERE catalog_id = ?
-          AND source_url IN (${sourceUrls.map(() => '?').join(', ')})
+        WHERE (catalog_id = ? AND source_url IN (${sourceUrls.map(() => '?').join(', ')}))
+          ${nasSourceMatch}
+        ORDER BY (catalog_id = ?) DESC
       `,
-      [input.catalogId, ...sourceUrls],
+      [input.catalogId, ...sourceUrls, ...nasSourceUrls, input.catalogId],
     ),
   );
   return (

@@ -1,7 +1,7 @@
 'use client';
 
 import clsx from 'clsx';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { IoPricetag } from 'react-icons/io5';
 import { MdArrowDropDown } from 'react-icons/md';
@@ -22,6 +22,7 @@ import { formatDate, formatLanguage } from '@/utils/book';
 import { getImportErrorMessage, ImportError } from '@/services/errors';
 import { eventDispatcher } from '@/utils/event';
 import { navigateToReader } from '@/utils/nav';
+import { isSameOriginNasArchiveURL } from '@/utils/nasBooks';
 import { CachedImage } from '@/components/CachedImage';
 import { groupByArray, getOPDSNavLink, formatContributorName } from '../utils/opdsUtils';
 import { getOPDSDescriptionHtml } from '../utils/opdsContent';
@@ -48,6 +49,7 @@ interface PublicationViewProps {
     onProgress?: (progress: { progress: number; total: number }) => void,
   ) => Promise<Book | null | undefined>;
   onStream?: (href: string, count: number, title: string, author: string) => void;
+  onReadArchive?: (url: string) => void;
   onPlayAudio?: (tracks: OpdsAudioTrackLink[], title: string, author: string) => void;
   onGenerateCachedImageUrl: (url: string, cacheVersion?: string) => Promise<string>;
 }
@@ -60,12 +62,15 @@ export function PublicationView({
   onNavigate,
   onDownload,
   onStream,
+  onReadArchive,
   onPlayAudio,
   onGenerateCachedImageUrl,
 }: PublicationViewProps) {
   const _ = useTranslation();
   const router = useRouter();
   const [downloading, setDownloading] = useState(false);
+  const [readingArchive, startReadingArchive] = useTransition();
+  const busy = downloading || readingArchive;
   // Seeded from existingBook so users who reopen a publication they've already
   // downloaded see "Open & Read" immediately, without having to re-download.
   // When existingBook later changes (parent switches to a different
@@ -143,6 +148,14 @@ export function PublicationView({
   const streamLinks = useMemo(() => {
     return (linksByRel.get(REL.STREAM) || []) as OPDSStreamLink[];
   }, [linksByRel]);
+
+  const readArchiveUrl =
+    onReadArchive && !downloadedBook
+      ? acquisitionLinks
+          .flatMap(({ links }) => links)
+          .map(({ href }) => (href ? resolveURL(href, baseURL) : ''))
+          .find(isSameOriginNasArchiveURL)
+      : undefined;
 
   // Audio is streamed by the player, so it never belongs in the download
   // buttons -- an entry with both (an audiobook plus its ebook) keeps the
@@ -268,7 +281,7 @@ export function PublicationView({
       <button
         type='button'
         onClick={onPrimary}
-        disabled={downloading}
+        disabled={busy}
         className={clsx(
           solid ? SOLID_ACTION : FLAT_ACTION,
           'min-w-20 rounded-l-3xl rounded-r-none px-4',
@@ -283,7 +296,7 @@ export function PublicationView({
           solid ? SOLID_ACTION : FLAT_ACTION,
           'w-10 rounded-l-none rounded-r-3xl px-0',
         )}
-        disabled={downloading}
+        disabled={busy}
         toggleButton={<MdArrowDropDown size={20} />}
       >
         {formatMenu(menuLinks)}
@@ -364,6 +377,18 @@ export function PublicationView({
 
           {(acquisitionLinks.length > 0 || streamLinks.length > 0 || audioTracks.length > 0) && (
             <div className='flex flex-wrap items-center gap-2'>
+              {readArchiveUrl && (
+                <button
+                  type='button'
+                  onClick={() => startReadingArchive(() => onReadArchive?.(readArchiveUrl))}
+                  disabled={busy}
+                  aria-busy={readingArchive}
+                  className={clsx(SOLID_ACTION, 'min-w-20 rounded-3xl px-4')}
+                >
+                  {readingArchive && <span className='loading loading-spinner loading-xs' />}
+                  {_('Read (Stream)', { defaultValue: 'Read Online' })}
+                </button>
+              )}
               {acquisitionLinks.map(({ rel, links }) => {
                 const validLinks = links.filter((l) => l.href);
                 if (validLinks.length === 0) return null;
@@ -400,7 +425,7 @@ export function PublicationView({
                         <button
                           type='button'
                           onClick={() => handleActionButton(preferred.href!, preferred.type)}
-                          disabled={downloading}
+                          disabled={busy}
                           className={clsx(SOLID_ACTION, 'min-w-20 rounded-3xl px-4')}
                         >
                           {_('Open & Read')}
@@ -418,7 +443,7 @@ export function PublicationView({
                             onClick={() =>
                               handleActionButton(preferred.href!, preferred.type, true)
                             }
-                            disabled={downloading}
+                            disabled={busy}
                             className={clsx(FLAT_ACTION, 'min-w-20 rounded-3xl px-4')}
                           >
                             {_('Download Again')}
@@ -429,8 +454,8 @@ export function PublicationView({
                       <button
                         type='button'
                         onClick={() => handleActionButton(preferred.href!, preferred.type)}
-                        disabled={downloading}
-                        className={clsx(SOLID_ACTION, 'min-w-20 rounded-3xl px-4')}
+                        disabled={busy}
+                        className={clsx(readArchiveUrl ? FLAT_ACTION : SOLID_ACTION, 'min-w-20 rounded-3xl px-4')}
                       >
                         {primaryLabel}
                       </button>
@@ -445,7 +470,7 @@ export function PublicationView({
                         label={_('Download')}
                         className='dropdown-bottom dropdown-center flex justify-center'
                         buttonClassName={clsx(SOLID_ACTION, 'min-w-20 gap-1 rounded-3xl px-4')}
-                        disabled={downloading}
+                        disabled={busy}
                         toggleButton={
                           <div className='flex items-center gap-1'>
                             {primaryLabel}

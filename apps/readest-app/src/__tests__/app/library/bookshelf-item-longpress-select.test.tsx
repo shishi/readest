@@ -5,18 +5,6 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 
 import type { Book, BooksGroup } from '@/types/book';
 
-/**
- * Issue #5596 — long-pressing a book on Android selected it and then
- * deselected it again ~100ms later, while the finger was still down.
- *
- * A long press produces two independent signals: our own 500ms timer and the
- * WebView's native `contextmenu` event, and on Android both are wired to the
- * same "select this item" action. Whichever arrives first cancels the other,
- * so on most devices only one of them runs — but when the WebView fires
- * `contextmenu` *after* our timer has already fired, the item is toggled
- * twice by a single press.
- */
-
 vi.mock('@tauri-apps/api/menu', () => ({
   Menu: { new: vi.fn(async () => ({ popup: vi.fn(), close: vi.fn() })) },
   MenuItem: { new: vi.fn(async (options: { text: string }) => ({ ...options, close: vi.fn() })) },
@@ -69,17 +57,31 @@ const book: Book = {
   downloadedAt: 1,
 };
 
+const group: BooksGroup = {
+  id: 'fiction',
+  name: 'Fiction',
+  displayName: 'Fiction',
+  books: [book],
+  updatedAt: 0,
+};
+
 /**
  * Mirrors the library page: select mode and the selected set live above the
  * item, so every toggle re-renders it with new props.
  */
-const Harness = ({ onToggle }: { onToggle: (id: string) => void }) => {
+const Harness = ({
+  onToggle,
+  item = book,
+}: {
+  onToggle: (id: string) => void;
+  item?: Book | BooksGroup;
+}) => {
   const [isSelectMode, setIsSelectMode] = useState(false);
   const [selected, setSelected] = useState(false);
   return (
     <BookshelfItem
       mode='grid'
-      item={book}
+      item={item}
       coverFit='crop'
       isSelectMode={isSelectMode}
       itemSelected={selected}
@@ -103,11 +105,13 @@ const Harness = ({ onToggle }: { onToggle: (id: string) => void }) => {
 };
 
 const getItem = () => screen.getByRole('button', { name: 'Test Book' });
+const touch = { pointerId: 1, pointerType: 'touch', clientX: 50, clientY: 50 };
 
-describe('long-press selection on Android (issue #5596)', () => {
+describe('bookshelf long-press selection', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.useFakeTimers();
+    appService.isAndroidApp = true;
   });
 
   afterEach(() => {
@@ -115,27 +119,63 @@ describe('long-press selection on Android (issue #5596)', () => {
     cleanup();
   });
 
-  it('selects once when the WebView fires contextmenu after the long-press timer', () => {
+  it.each([
+    'before',
+    'after',
+  ])('selects once when the Android WebView sends a context menu %s release', (order) => {
     const onToggle = vi.fn();
     render(<Harness onToggle={onToggle} />);
     const item = getItem();
 
-    fireEvent.pointerDown(item, { pointerId: 1, clientX: 50, clientY: 50 });
-    // Our own long-press timer wins the race and selects the book.
+    fireEvent.pointerDown(item, touch);
     act(() => void vi.advanceTimersByTime(500));
-    expect(onToggle).toHaveBeenCalledTimes(1);
+    expect(onToggle).toHaveBeenCalledExactlyOnceWith('hash-1');
 
-    // The WebView's native long-press callout lands a moment later, still
-    // within the same press.
-    fireEvent.contextMenu(item, { clientX: 50, clientY: 50 });
+    if (order === 'after') fireEvent.pointerUp(item, touch);
+    fireEvent.contextMenu(item, touch);
+    if (order === 'before') fireEvent.pointerUp(item, touch);
     act(() => void vi.advanceTimersByTime(500));
 
     expect(onToggle).toHaveBeenCalledTimes(1);
+  });
 
-    // Lifting the finger must not count as a tap either.
-    fireEvent.pointerUp(item, { pointerId: 1, clientX: 50, clientY: 50 });
-    act(() => void vi.advanceTimersByTime(500));
-    expect(onToggle).toHaveBeenCalledTimes(1);
+  it('selects a web book held for 444 ms', () => {
+    appService.isAndroidApp = false;
+    const onToggle = vi.fn();
+    render(<Harness onToggle={onToggle} />);
+    const item = getItem();
+
+    fireEvent.pointerDown(item, touch);
+    act(() => void vi.advanceTimersByTime(444));
+
+    expect(onToggle).toHaveBeenCalledExactlyOnceWith('hash-1');
+  });
+
+  it('selects a web group when the finger drifts 12 px', () => {
+    appService.isAndroidApp = false;
+    const onToggle = vi.fn();
+    render(<Harness item={group} onToggle={onToggle} />);
+    const item = screen.getByRole('button', { name: 'Fiction' });
+
+    fireEvent.pointerDown(item, touch);
+    fireEvent.pointerMove(item, { ...touch, clientX: 62 });
+    act(() => void vi.advanceTimersByTime(630));
+
+    expect(onToggle).toHaveBeenCalledExactlyOnceWith('fiction');
+  });
+
+  it('continues a web long press when the browser sends an early context menu', () => {
+    appService.isAndroidApp = false;
+    const onToggle = vi.fn();
+    render(<Harness onToggle={onToggle} />);
+    const item = getItem();
+
+    fireEvent.pointerDown(item, touch);
+    act(() => void vi.advanceTimersByTime(300));
+    fireEvent.contextMenu(item, touch);
+    act(() => void vi.advanceTimersByTime(330));
+
+    expect(onToggle).toHaveBeenCalledExactlyOnceWith('hash-1');
   });
 
   it('selects once when the WebView fires contextmenu before the long-press timer', () => {
@@ -143,14 +183,14 @@ describe('long-press selection on Android (issue #5596)', () => {
     render(<Harness onToggle={onToggle} />);
     const item = getItem();
 
-    fireEvent.pointerDown(item, { pointerId: 1, clientX: 50, clientY: 50 });
+    fireEvent.pointerDown(item, touch);
     act(() => void vi.advanceTimersByTime(300));
-    fireEvent.contextMenu(item, { clientX: 50, clientY: 50 });
+    fireEvent.contextMenu(item, touch);
     act(() => void vi.advanceTimersByTime(500));
 
     expect(onToggle).toHaveBeenCalledTimes(1);
 
-    fireEvent.pointerUp(item, { pointerId: 1, clientX: 50, clientY: 50 });
+    fireEvent.pointerUp(item, touch);
     act(() => void vi.advanceTimersByTime(500));
     expect(onToggle).toHaveBeenCalledTimes(1);
   });

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Book } from '@/types/book';
 import { BookMetadata } from '@/libs/document';
 
@@ -113,7 +113,7 @@ describe('RecentShelf select mode', () => {
     expect(toggleSelection).not.toHaveBeenCalled();
   });
 
-  it('long-press enters select mode and selects the book, like the grid', () => {
+  it('long-press selects the book when the browser sends an early context menu', () => {
     vi.useFakeTimers();
     const onOpenBook = vi.fn();
     const toggleSelection = vi.fn();
@@ -128,12 +128,35 @@ describe('RecentShelf select mode', () => {
     );
 
     const slide = screen.getByRole('button', { name: 'Book aaa' });
-    fireEvent.pointerDown(slide, { pointerId: 1, clientX: 10, clientY: 10, pointerType: 'touch' });
-    vi.advanceTimersByTime(600);
-    fireEvent.pointerUp(slide, { pointerId: 1, clientX: 10, clientY: 10, pointerType: 'touch' });
+    const touch = { pointerId: 1, clientX: 10, clientY: 10, pointerType: 'touch' };
+    fireEvent.pointerDown(slide, touch);
+    act(() => void vi.advanceTimersByTime(300));
+    expect(fireEvent.contextMenu(slide, touch)).toBe(false);
+    act(() => void vi.advanceTimersByTime(144));
+    fireEvent.pointerUp(slide, touch);
+    fireEvent.click(slide, { detail: 1 });
 
     expect(handleSetSelectMode).toHaveBeenCalledWith(true);
-    expect(toggleSelection).toHaveBeenCalledWith('aaa');
+    expect(toggleSelection).toHaveBeenCalledExactlyOnceWith('aaa');
+    expect(onOpenBook).not.toHaveBeenCalled();
+  });
+
+  it('ignores a late pointer click after the browser cancels the press', () => {
+    vi.useFakeTimers();
+    const onOpenBook = vi.fn();
+    const toggleSelection = vi.fn();
+    render(
+      <RecentShelf {...baseProps} onOpenBook={onOpenBook} toggleSelection={toggleSelection} />,
+    );
+
+    const slide = screen.getByRole('button', { name: 'Book aaa' });
+    const touch = { pointerId: 1, clientX: 10, clientY: 10, pointerType: 'touch' };
+    fireEvent.pointerDown(slide, touch);
+    fireEvent.pointerCancel(slide, touch);
+    act(() => void vi.advanceTimersByTime(630));
+    fireEvent.click(slide, { detail: 1 });
+
+    expect(toggleSelection).not.toHaveBeenCalled();
     expect(onOpenBook).not.toHaveBeenCalled();
   });
 

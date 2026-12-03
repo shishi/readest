@@ -81,6 +81,36 @@ describe('PublicationView', () => {
     vi.clearAllMocks();
   });
 
+  it('offers reading a NAS archive before downloading it', async () => {
+    const onReadArchive = vi.fn(async () => undefined);
+    const onDownload = vi.fn(async () => null);
+    const href = '/nas-books/shelf/book.zip?dl';
+
+    render(
+      <DropdownProvider>
+        <PublicationView
+          publication={{
+            metadata: { title: 'NAS comic' },
+            links: [{ rel: REL.ACQ, href, type: 'application/zip' }],
+            images: [],
+          }}
+          baseURL={window.location.origin + '/nas-books/shelf/?opds'}
+          resolveURL={(link, base) => new URL(link, base).toString()}
+          onReadArchive={onReadArchive}
+          onDownload={onDownload}
+          onNavigate={vi.fn()}
+          onGenerateCachedImageUrl={async (url) => url}
+        />
+      </DropdownProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Read (Stream)' }));
+
+    await waitFor(() => expect(onReadArchive).toHaveBeenCalledWith(window.location.origin + href));
+    expect(onDownload).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: /^Download/ })).toBeTruthy();
+  });
+
   it('keeps a Download Again override when a source match opens an existing book', async () => {
     const onDownload = vi.fn(async () => existingBook);
 

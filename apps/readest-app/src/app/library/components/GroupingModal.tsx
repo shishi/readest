@@ -1,3 +1,4 @@
+import { isNasHistoryHash } from '@/utils/nasBooks';
 import clsx from 'clsx';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { MdCheck, MdChevronRight, MdEdit } from 'react-icons/md';
@@ -85,7 +86,7 @@ const GroupingModal: React.FC<GroupingModalProps> = ({
       : sortedCurrentGroups;
 
   const isSelectedBooksHasGroup =
-    selectedBooks.some((hash) => !isMd5(hash)) ||
+    selectedBooks.some((hash) => !isMd5(hash) && !isNasHistoryHash(hash)) ||
     selectedBooks
       .map((hash) => libraryBooks.find((book) => book.hash === hash)?.groupId)
       .some((group) => group && group !== BOOK_UNGROUPED_NAME);

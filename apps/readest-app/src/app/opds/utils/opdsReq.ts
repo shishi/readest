@@ -13,6 +13,7 @@ import {
   serializeCustomHeaders,
 } from '@/utils/customHeaders';
 import { tlsFetch } from '@/utils/tls';
+import { isNasBooksURL } from '@/utils/nasBooks';
 
 const OPDS_PROXY_URL = `${getAPIBaseUrl()}/opds/proxy`;
 const NODE_OPDS_PROXY_URL = `${getNodeAPIBaseUrl()}/opds/proxy`;
@@ -43,9 +44,19 @@ const extractCredentialsFromURL = (
   return { url };
 };
 
-export const needsProxy = (url: string): boolean => {
-  return isWebAppPlatform() && url.startsWith('http');
+export const isSameOriginNasBooksURL = (url: string): boolean => {
+  if (typeof window === 'undefined') return false;
+
+  try {
+    const target = new URL(url);
+    return isNasBooksURL(target, window.location.origin);
+  } catch {
+    return false;
+  }
 };
+
+export const needsProxy = (url: string): boolean =>
+  isWebAppPlatform() && url.startsWith('http') && !isSameOriginNasBooksURL(url);
 
 const isOnHost = (url: string, domain: string): boolean => {
   try {
@@ -385,11 +396,14 @@ export const fetchWithAuth = async (
   const preemptiveAuth =
     finalUsername && finalPassword ? createBasicAuth(finalUsername, finalPassword) : null;
 
-  const fetchURL = useProxy ? getProxiedURL(cleanUrl, false, normalizedCustomHeaders) : cleanUrl;
+  const routeThroughProxy = useProxy && needsProxy(cleanUrl);
+  const fetchURL = routeThroughProxy
+    ? getProxiedURL(cleanUrl, false, normalizedCustomHeaders)
+    : cleanUrl;
   const baseHeaders: Record<string, string> = withOriginSuppressed({
     'User-Agent': READEST_OPDS_USER_AGENT,
     Accept: 'application/atom+xml, application/xml, text/xml, */*',
-    ...(!useProxy ? normalizedCustomHeaders : {}),
+    ...(!routeThroughProxy ? normalizedCustomHeaders : {}),
     ...(options.headers as Record<string, string>),
   });
   const headers: Record<string, string> = {

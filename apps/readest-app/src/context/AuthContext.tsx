@@ -1,5 +1,11 @@
 'use client';
 
+import { transferManager } from '@/services/transferManager';
+import { useLibraryStore } from '@/store/libraryStore';
+import { useBookDataStore } from '@/store/bookDataStore';
+import { useReaderStore } from '@/store/readerStore';
+import { canViewNasArchiveBook, NAS_LEGACY_HISTORY_OWNER, NAS_LEGACY_HISTORY_SIGN_IN, readNasArchiveAccount } from '@/utils/nasBooks';
+import { getInitializedAppService } from '@/services/environment';
 import {
   createContext,
   useState,
@@ -36,12 +42,47 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [user, setUser] = useState<User | null>(() => {
     if (typeof window !== 'undefined') {
       const userJson = localStorage.getItem('user');
-      return userJson ? JSON.parse(userJson) : null;
+      const account = userJson ? JSON.parse(userJson) : null;
+      if (localStorage.getItem(NAS_LEGACY_HISTORY_OWNER) === null) {
+        localStorage.setItem(NAS_LEGACY_HISTORY_OWNER, account?.id ?? '');
+        localStorage.setItem(NAS_LEGACY_HISTORY_SIGN_IN, account?.last_sign_in_at ?? '');
+      }
+      return account;
     }
     return null;
   });
   // logout() refreshes before signing out, which reports the session again.
   const signingOut = useRef(false);
+
+  const previousAccount = useRef(user?.id);
+  useEffect(() => {
+    if (previousAccount.current === user?.id) return;
+    previousAccount.current = user?.id;
+    const account = user?.id ?? '';
+    transferManager.discardOtherNasArchiveTransfers(account);
+    const reader = useReaderStore.getState();
+    const books = useBookDataStore.getState();
+    const unreadable = new Set(Object.entries(books.booksData)
+      .filter(([, data]) => data.book && !canViewNasArchiveBook(data.book, account))
+      .map(([id]) => id));
+    if (unreadable.size) {
+      const canRead = (key: string) => !unreadable.has(key.split('-')[0]!);
+      for (const key of Object.keys(reader.viewStates).filter((key) => !canRead(key))) {
+        reader.getView(key)?.close();
+        reader.getView(key)?.remove();
+        reader.clearViewState(key);
+      }
+      for (const id of unreadable) books.clearBookData(id);
+      reader.setBookKeys(reader.bookKeys.filter(canRead));
+    }
+    const store = useLibraryStore.getState();
+    if (!store.libraryLoaded) return;
+    store.setLibrary(store.library);
+    useLibraryStore.setState({ libraryLoaded: false });
+    void getInitializedAppService()?.loadLibraryBooks().then((library) => {
+      if (readNasArchiveAccount() === account) store.setLibrary(library);
+    }).catch((error) => console.error('Failed to reopen library after sign-in changed', error));
+  }, [user?.id]);
 
   useEffect(() => {
     type Session = { access_token: string; refresh_token: string; user: User };

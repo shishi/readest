@@ -887,7 +887,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     };
     // Non-search URL changes trigger parsing OPEN_WITH_FILES without reinitializing on every keystroke.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [libraryInitKey]);
+  }, [libraryInitKey, user?.id]);
 
   useEffect(() => {
     const group = searchParams?.get('group') || '';

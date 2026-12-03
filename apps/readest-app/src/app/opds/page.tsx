@@ -10,6 +10,9 @@ import { useAuth } from '@/context/AuthContext';
 import { isWebAppPlatform } from '@/services/environment';
 import { recordFlow } from '@/services/sync/dataFlow/log';
 import { downloadFile } from '@/libs/storage';
+import { downloadNasArchive } from '@/services/opds/nasArchiveDownload';
+import { openNasArchivePreview } from '@/services/opds/nasArchivePreview';
+import { isNasArchiveBook, isSameOriginNasArchiveURL } from '@/utils/nasBooks';
 import { Toast } from '@/components/Toast';
 import { useThemeStore } from '@/store/themeStore';
 import { useTranslation } from '@/hooks/useTranslation';
@@ -605,6 +608,7 @@ export default function BrowserPage() {
       onProgress?: (progress: { progress: number; total: number }) => void,
     ) => {
       if (!appService || !libraryLoaded) return;
+      let releaseArchive: (() => Promise<void>) | undefined;
       try {
         const url = resolveURL(href, state.baseURL);
         const parsed = parseMediaType(type);
@@ -640,35 +644,43 @@ export default function BrowserPage() {
             }
           }
 
-          const pathname = decodeURIComponent(new URL(url).pathname);
-          const ext = getFileExtFromMimeType(parsed?.mediaType) || getFileExtFromPath(pathname);
-          const basename = uniqueId();
-          const filename = ext ? `${basename}.${ext}` : basename;
-          let dstFilePath = await appService?.resolveFilePath(filename, 'Cache');
-          console.log('Downloading to:', url, dstFilePath);
+          let source: string | File;
+          if (isWebAppPlatform() && isSameOriginNasArchiveURL(url)) {
+            const archive = await downloadNasArchive(url, onProgress, headers);
+            source = archive.file;
+            releaseArchive = archive.release;
+          } else {
+            const pathname = decodeURIComponent(new URL(url).pathname);
+            const ext = getFileExtFromMimeType(parsed?.mediaType) || getFileExtFromPath(pathname);
+            const basename = uniqueId();
+            const filename = ext ? `${basename}.${ext}` : basename;
+            let dstFilePath = await appService?.resolveFilePath(filename, 'Cache');
+            console.log('Downloading to:', url, dstFilePath);
 
-          const responseHeaders = await downloadFile({
-            appService,
-            dst: dstFilePath,
-            cfp: '',
-            url: downloadUrl,
-            headers,
-            singleThreaded: true,
-            skipSslVerification: allowsSelfSignedCertAt(certOwnerRef.current, url),
-            onProgress,
-          });
-          const probedFilename = await probeFilename(responseHeaders);
-          if (probedFilename) {
-            const newFilePath = await appService?.resolveFilePath(probedFilename, 'Cache');
-            await appService?.copyFile(dstFilePath, 'None', newFilePath, 'None');
-            await appService?.deleteFile(dstFilePath, 'None');
-            console.log('Renamed downloaded file to:', newFilePath);
-            dstFilePath = newFilePath;
+            const responseHeaders = await downloadFile({
+              appService,
+              dst: dstFilePath,
+              cfp: '',
+              url: downloadUrl,
+              headers,
+              singleThreaded: true,
+              skipSslVerification: allowsSelfSignedCertAt(certOwnerRef.current, url),
+              onProgress,
+            });
+            const probedFilename = await probeFilename(responseHeaders);
+            if (probedFilename) {
+              const newFilePath = await appService?.resolveFilePath(probedFilename, 'Cache');
+              await appService?.copyFile(dstFilePath, 'None', newFilePath, 'None');
+              await appService?.deleteFile(dstFilePath, 'None');
+              console.log('Renamed downloaded file to:', newFilePath);
+              dstFilePath = newFilePath;
+            }
+            source = dstFilePath;
           }
 
           const { library, setLibrary } = useLibraryStore.getState();
           try {
-            const book = await appService.importBook(dstFilePath, library);
+            const book = await appService.importBook(source, library);
             recordFlow({
               connector: 'opds',
               direction: 'pull',
@@ -754,7 +766,11 @@ export default function BrowserPage() {
             // importBook appended to the store's own array: hand back a new
             // one so useLibraryFileSync sees the import (#7464).
             setLibrary([...library]);
-            appService.saveLibraryBooks(library);
+            if (releaseArchive) {
+              await appService.saveLibraryBooks(library);
+            } else {
+              void appService.saveLibraryBooks(library);
+            }
             return book;
           } catch (importError) {
             console.error('Import error:', importError);
@@ -770,6 +786,8 @@ export default function BrowserPage() {
           error: e instanceof Error ? e.message : String(e),
         });
         throw e;
+      } finally {
+        await releaseArchive?.().catch((error) => console.warn('Archive cleanup failed:', error));
       }
     },
     [
@@ -782,6 +800,21 @@ export default function BrowserPage() {
       publicationCoverHref,
       settings.bookorbit,
     ],
+  );
+
+  const handleReadArchive = useCallback(
+    (url: string) => {
+      if (!libraryLoaded || !isSameOriginNasArchiveURL(url)) return;
+      const metadata = publication ? getOPDSBookMetadata(publication) : undefined;
+      const author = metadata?.author;
+      const book = openNasArchivePreview(
+        url,
+        publication?.metadata.title,
+        Array.isArray(author) ? author.join(' & ') : author,
+      );
+      navigateToReader(router, [book.hash]);
+    },
+    [libraryLoaded, publication, router],
   );
 
   const handleStream = useCallback(
@@ -1124,11 +1157,6 @@ export default function BrowserPage() {
   useEffect(() => {
     let cancelled = false;
 
-    const metadataMatch = libraryLoaded
-      ? findExistingBookForPublication(publication, library)
-      : null;
-    setExistingBookForPublication(metadataMatch);
-
     const sourceUrls =
       publication?.links
         .filter((link) => {
@@ -1136,12 +1164,18 @@ export default function BrowserPage() {
           return link.href && rels.some((rel) => rel.startsWith(REL.ACQ));
         })
         .map((link) => resolveURL(link.href!, state.baseURL)) ?? [];
+    const acquiredLibrary = library.filter((book) => !isNasArchiveBook(book));
+    const hasNasArchive = sourceUrls.some(isSameOriginNasArchiveURL);
+    const metadataMatch = libraryLoaded && !hasNasArchive
+      ? findExistingBookForPublication(publication, acquiredLibrary)
+      : null;
+    setExistingBookForPublication(metadataMatch);
 
     if (libraryLoaded && appService && catalogSourceId && sourceUrls.length > 0) {
       void findBookByOPDSSources(appService, {
         catalogId: catalogSourceId,
         sourceUrls,
-        library,
+        library: acquiredLibrary,
       })
         .then((book) => {
           if (!cancelled && book) setExistingBookForPublication(book);
@@ -1278,6 +1312,7 @@ export default function BrowserPage() {
             baseURL={state.baseURL}
             existingBook={existingBookForPublication}
             onDownload={handleDownload}
+            onReadArchive={isWebAppPlatform() ? handleReadArchive : undefined}
             onStream={handleStream}
             onPlayAudio={handlePlayAudio}
             resolveURL={resolveURL}

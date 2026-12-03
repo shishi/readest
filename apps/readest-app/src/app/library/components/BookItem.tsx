@@ -1,6 +1,11 @@
 import clsx from 'clsx';
 import { useState } from 'react';
-import { MdCheckCircle, MdCheckCircleOutline, MdOutlineOfflinePin } from 'react-icons/md';
+import {
+  MdCheckCircle,
+  MdCheckCircleOutline,
+  MdOutlineCloud,
+  MdOutlineOfflinePin,
+} from 'react-icons/md';
 import {
   LiaCloudUploadAltSolid,
   LiaCloudDownloadAltSolid,
@@ -19,6 +24,7 @@ import { LibraryCoverFitType, LibraryViewModeType } from '@/types/settings';
 import { navigateToLogin } from '@/utils/nav';
 import { isReadestCloudStorageActive } from '@/services/sync/cloudSyncProvider';
 import { isFeedBook } from '@/services/rss/feedBookUrl';
+import { isNasArchiveBook } from '@/utils/nasBooks';
 import { isAudiobook } from '@/utils/audiobook';
 import { formatAuthors, formatDescription, formatSeries } from '@/utils/book';
 import { splitDuration } from '@/utils/time';
@@ -36,6 +42,7 @@ interface BookItemProps {
   isSelectMode: boolean;
   bookSelected: boolean;
   transferProgress: number | null;
+  availabilityDescriptionId?: string;
   handleBookUpload: (book: Book) => void;
   handleBookDownload: (book: Book, options?: { redownload?: boolean; queued?: boolean }) => void;
   showBookDetailsModal: (book: Book) => void;
@@ -55,6 +62,7 @@ const BookItem: React.FC<BookItemProps> = ({
   isSelectMode,
   bookSelected,
   transferProgress,
+  availabilityDescriptionId,
   handleBookUpload,
   handleBookDownload,
   showBookDetailsModal,
@@ -101,6 +109,7 @@ const BookItem: React.FC<BookItemProps> = ({
   // entry is removed once the transfer settles, including at 100%.
   const isTransferring = transferProgress !== null;
   const isIndeterminate = transferProgress === INDETERMINATE_PROGRESS;
+  const isNasBook = isNasArchiveBook(book);
 
   // ABS books track progress in seconds, not pages, so the row shows a
   // duration/remaining-time label instead of ReadingProgress's page percent:
@@ -165,6 +174,7 @@ const BookItem: React.FC<BookItemProps> = ({
           // art — and has no shadows, so the scrim becomes a solid base-100
           // panel with a 1px base-content border and ink-colored content.
           <div
+            id={availabilityDescriptionId}
             className='absolute inset-0 flex items-center justify-center bg-black/40 eink:border eink:border-base-content eink:bg-base-100'
             role='progressbar'
             aria-label={_('Downloading {{title}}', { title: book.title })}
@@ -180,6 +190,17 @@ const BookItem: React.FC<BookItemProps> = ({
               </span>
             )}
           </div>
+        )}
+        {isNasBook && !book.downloadedAt && !isTransferring && (
+          <span
+            id={availabilityDescriptionId}
+            className='eink-bordered bg-base-100/90 text-base-content pointer-events-none absolute start-1 top-1 rounded-sm p-0.5 shadow-sm'
+            role='img'
+            aria-label={_('Streaming')}
+            title={_('Streaming')}
+          >
+            <MdOutlineCloud size={iconSize15} aria-hidden='true' />
+          </span>
         )}
         {seriesIndex !== undefined && (
           <span className='eink-bordered bg-base-100/90 text-base-content absolute end-1 top-1 rounded-sm px-1 text-[10px] font-semibold leading-4 shadow-sm'>
@@ -333,6 +354,7 @@ const BookItem: React.FC<BookItemProps> = ({
                   // would render forever and Upload would always fail.
                   !isFeedBook(book) &&
                   !isAudiobook(book) &&
+                  !isNasBook &&
                   (!book.uploadedAt || (book.uploadedAt && !book.downloadedAt)) && (
                     <button
                       aria-label={!book.uploadedAt ? _('Upload Book') : _('Download Book')}

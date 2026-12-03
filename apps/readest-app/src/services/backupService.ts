@@ -1,3 +1,5 @@
+import { canAccessNasHistoryHash, canViewNasArchiveBook, readNasArchiveAccount } from '@/utils/nasBooks';
+import { getPrivateNasArchiveHashes } from '@/services/libraryService';
 import { mergeBookshelfStates } from '@/services/bookshelves/state';
 import type { Configuration, FileEntry, ZipWriter } from '@zip.js/zip.js';
 import { AppService, FileItem } from '@/types/system';
@@ -355,7 +357,11 @@ async function collectBackupEntries(
   const texts: { name: string; content: string }[] = [];
 
   // Generate canonical library.json from the current storage backend
-  const books = includeLibrary ? await appService.loadLibraryBooks() : [];
+  const account = readNasArchiveAccount();
+  const loadedBooks = includeLibrary ? await appService.loadLibraryBooks() : [];
+  const privateNasHashes = includeLibrary ? await getPrivateNasArchiveHashes(appService, account) : new Set<string>();
+  const canExport = (hash: string) => !privateNasHashes.has(hash) && canAccessNasHistoryHash(hash, account);
+  const books = loadedBooks.filter((book) => canViewNasArchiveBook(book, account) && canExport(book.hash));
   if (includeLibrary) {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const libraryBooks = books.map(({ coverImageUrl, ...rest }) => rest);
@@ -384,7 +390,10 @@ async function collectBackupEntries(
     const { books: statBooks, events } = await stats.getEventsForPush(0);
     texts.push({
       name: STATISTICS_BACKUP_FILENAME,
-      content: JSON.stringify({ books: statBooks, events }),
+      content: JSON.stringify({
+        books: statBooks.filter((book) => canExport(book.bookMd5)),
+        events: events.filter((event) => canExport(event.bookMd5)),
+      }),
     });
   } catch (error) {
     console.warn('Skipping statistics backup:', error);
@@ -413,7 +422,7 @@ async function collectBackupEntries(
   const liveHashes = new Set(books.filter((b) => !b.deletedAt).map((b) => b.hash));
   const isExported = (path: string) => {
     const dir = getBookDirOfPath(path);
-    return !!dir && (books.length === 0 || liveHashes.has(dir));
+    return !!dir && canExport(dir) && (books.length === 0 || liveHashes.has(dir));
   };
   const booksDir = await appService.resolveFilePath('', 'Books');
   const files = await appService.readDirectory(booksDir, 'None');
@@ -429,6 +438,7 @@ async function collectBackupEntries(
     .filter(({ entryName }) => !isAbsOfflineEntry(entryName))
     // A restore killed mid-file leaves its `.part` temp file behind.
     .filter(({ entryName }) => !entryName.endsWith('.part'));
+  if (readNasArchiveAccount() !== account) throw new Error('The active account changed');
   // A book's search index is rebuilt from its file on demand, so leave it out
   // when that file is in this backup (#7390). A cloud-only or external book
   // keeps its index: library search reads it without the file.
@@ -506,6 +516,7 @@ export async function createBackupZip(
   options: BackupOptions = {},
   onProgress?: ProgressCallback,
 ): Promise<ArrayBuffer> {
+  const account = readNasArchiveAccount();
   await configureZip(ZIP_WRITE_CONFIG);
   const { BlobWriter, ZipWriter } = await import('@zip.js/zip.js');
 
@@ -514,7 +525,9 @@ export async function createBackupZip(
   await addBackupEntriesToZip(writer, appService, options, onProgress);
   await writer.close();
   const blob = await blobWriter.getData();
-  return await blob.arrayBuffer();
+  const data = await blob.arrayBuffer();
+  if (readNasArchiveAccount() !== account) throw new Error('The active account changed');
+  return data;
 }
 
 /**

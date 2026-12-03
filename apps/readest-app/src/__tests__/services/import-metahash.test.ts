@@ -34,7 +34,7 @@ vi.mock('@/libs/storage', () => ({
 
 import { BaseAppService } from '@/services/appService';
 import { WebAppService } from '@/services/webAppService';
-import { buildBookLookupIndex, refreshBookMetadata } from '@/services/bookService';
+import { buildBookLookupIndex, generateCoverImageUrl, refreshBookMetadata } from '@/services/bookService';
 
 // Concrete test subclass of BaseAppService with mocked fs
 class TestAppService extends BaseAppService {
@@ -158,6 +158,45 @@ describe('importBook metaHash deduplication', () => {
     expect(existingBook.metadata).toEqual(TEST_METADATA);
     // metaHash should be set
     expect(existingBook.metaHash).toBe(metaHash);
+  });
+
+  it('uses the NAS catalog thumbnail for an online history item without a saved cover', async () => {
+    const book = makeBook({
+      format: 'CBZ',
+      url: `${window.location.origin}/nas-books/%E6%9C%AC%20A.zip?dl`,
+      downloadedAt: null,
+    });
+    const ctx = { fs: service.getFs(), appPlatform: 'web' as const, localBooksDir: '/Readest/Books' };
+    ctx.fs.getBlobURL.mockResolvedValueOnce(`/Readest/Books/${book.hash}/cover.png`);
+
+    expect(await generateCoverImageUrl(ctx, book)).toBe(
+      `${window.location.origin}/nas-books/%E6%9C%AC%20A.zip?dl&th=jf3`,
+    );
+    ctx.fs.getBlobURL.mockResolvedValueOnce('blob:custom-cover');
+    expect(await generateCoverImageUrl(ctx, book)).toBe('blob:custom-cover');
+  });
+
+  it('keeps online NAS history when importing a file with matching metadata', async () => {
+    const onlineBook = makeBook({
+      hash: 'nas-history',
+      format: 'CBZ',
+      url: `${window.location.origin}/nas-books/test.cbz?dl`,
+      metaHash: getMetadataHash(TEST_METADATA),
+      downloadedAt: null,
+    });
+    const books = [onlineBook];
+    mockPartialMD5.mockResolvedValue('file-content-hash');
+    mockOpen.mockResolvedValue({
+      book: { metadata: TEST_METADATA, getCover: vi.fn().mockResolvedValue(null) },
+      format: 'CBZ',
+    });
+
+    await service.importBook(new File(['downloaded content'], 'test.cbz'), books);
+
+    expect(books.filter((book) => !book.deletedAt).map((book) => book.hash)).toEqual([
+      'nas-history',
+      'file-content-hash',
+    ]);
   });
 
   it('clears file-sync deletion authorization when re-importing the same hash', async () => {

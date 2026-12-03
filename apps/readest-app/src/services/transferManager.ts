@@ -1,3 +1,5 @@
+import { isNasArchiveBook, readNasArchiveAccount } from '@/utils/nasBooks';
+import { getDir, getLocalBookFilename } from '@/utils/book';
 import { Book } from '@/types/book';
 import { AppService, BaseDir } from '@/types/system';
 import { useTransferStore, TransferItem, ReplicaTransferFile } from '@/store/transferStore';
@@ -39,6 +41,7 @@ class TransferManager {
   private appService: AppService | null = null;
   private isProcessing = false;
   private abortControllers: Map<string, AbortController> = new Map();
+  private nasDownloadsWaitingToRetry = new Set<string>();
   private isInitialized = false;
   private isInitializing = false;
   private getLibrary: (() => Book[]) | null = null;
@@ -161,6 +164,7 @@ class TransferManager {
     });
 
     // Start processing queue
+    if (typeof window !== 'undefined') window.addEventListener('online', () => this.processQueue());
     this.processQueue();
   }
 
@@ -185,7 +189,7 @@ class TransferManager {
     }
 
     // ABS books stream from the server; there is no local file to upload.
-    if (isAudiobook(book)) return null;
+    if (isAudiobook(book) || isNasArchiveBook(book)) return null;
 
     // Readest Cloud storage is not written to while a third-party
     // provider is selected. Before settings hydrate the entry is queued
@@ -224,7 +228,9 @@ class TransferManager {
       return existing.id;
     }
 
-    const transferId = store.addTransfer(book.hash, book.title, 'download', priority, isBackground);
+    const transferId = isNasArchiveBook(book)
+      ? store.addTransfer(book.hash, book.title, 'download', priority, isBackground, book.nasArchiveOwnerId ?? '')
+      : store.addTransfer(book.hash, book.title, 'download', priority, isBackground);
     this.persistQueue();
     this.processQueue();
     return transferId;
@@ -408,6 +414,18 @@ class TransferManager {
     this.persistQueue();
   }
 
+  discardOtherNasArchiveTransfers(account: string): void {
+    if (!this.isInitialized) return;
+    const store = useTransferStore.getState();
+    for (const transfer of Object.values(store.transfers)) {
+      if (transfer.nasArchiveOwnerId !== undefined && transfer.nasArchiveOwnerId !== account) {
+        this.abortControllers.get(transfer.id)?.abort();
+        store.removeTransfer(transfer.id);
+      }
+    }
+    this.persistQueue();
+  }
+
   clearPending(): void {
     useTransferStore.getState().clearPending();
     this.persistQueue();
@@ -426,6 +444,11 @@ class TransferManager {
   clearAll(): void {
     useTransferStore.getState().clearAll();
     this.persistQueue();
+  }
+
+  private canProcessTransfer(transfer: TransferItem): boolean {
+    if (transfer.nasArchiveOwnerId === undefined) return !this.isDeferredBookUpload(transfer);
+    return !this.nasDownloadsWaitingToRetry.has(transfer.id) && navigator.onLine;
   }
 
   private async processQueue(): Promise<void> {
@@ -447,7 +470,7 @@ class TransferManager {
 
     if (store.isQueuePaused) return;
 
-    const pending = store.getPendingTransfers().filter((t) => !this.isDeferredBookUpload(t));
+    const pending = store.getPendingTransfers().filter((t) => this.canProcessTransfer(t));
     const activeCount = store.getActiveTransfers().length;
     const maxConcurrent = store.maxConcurrent;
 
@@ -468,7 +491,7 @@ class TransferManager {
     // not yet hydrated) don't count — re-looping on them every 100ms
     // would busy-wait; the settings subscription wakes them instead.
     const newStore = useTransferStore.getState();
-    const processable = newStore.getPendingTransfers().filter((t) => !this.isDeferredBookUpload(t));
+    const processable = newStore.getPendingTransfers().filter((t) => this.canProcessTransfer(t));
     if (processable.length > 0 && !newStore.isQueuePaused) {
       setTimeout(() => this.processQueue(), 100);
     }
@@ -507,10 +530,11 @@ class TransferManager {
     };
 
     try {
+      let transferred = true;
       if (transfer.kind === 'replica') {
         await this.executeReplicaTransfer(transfer, progressHandler, abortController);
       } else {
-        await this.executeBookTransfer(transfer, progressHandler, abortController);
+        transferred = (await this.executeBookTransfer(transfer, progressHandler, abortController)) !== false;
       }
       // A transfer that cannot stop mid-flight must not report success once cancelled.
       if (abortController.signal.aborted) return;
@@ -518,7 +542,7 @@ class TransferManager {
       // Land the final progress value that the throttle may still be holding.
       progressThrottle.flush();
       useTransferStore.getState().setTransferStatus(transfer.id, 'completed');
-      this.recordBookFile(transfer);
+      if (transferred) this.recordBookFile(transfer);
 
       const messages = getTransferMessages(transfer, _);
 
@@ -542,6 +566,10 @@ class TransferManager {
       // Quota exhaustion is permanent for this account state; retrying
       // burns three backoff rounds per book for the same 403.
       const isQuotaError = errorMessage.includes('Insufficient storage quota');
+      if (transfer.nasArchiveOwnerId !== undefined && !navigator.onLine) {
+        currentStore.setTransferStatus(transfer.id, 'pending');
+        return;
+      }
 
       if (
         !isQuotaError &&
@@ -550,6 +578,7 @@ class TransferManager {
       ) {
         // Schedule retry with exponential backoff
         const delay = RETRY_DELAY_BASE_MS * Math.pow(2, currentTransfer.retryCount);
+        if (transfer.nasArchiveOwnerId !== undefined) this.nasDownloadsWaitingToRetry.add(transfer.id);
         currentStore.incrementRetryCount(transfer.id);
         currentStore.setTransferStatus(
           transfer.id,
@@ -558,6 +587,7 @@ class TransferManager {
         );
 
         setTimeout(() => {
+          this.nasDownloadsWaitingToRetry.delete(transfer.id);
           this.processQueue();
         }, delay);
       } else {
@@ -630,6 +660,15 @@ class TransferManager {
     const book = this.getLibrary!().find((b) => b.hash === transfer.bookHash);
     const provider = useTransferStore.getState().transfers[transfer.id]?.provider;
     const settings = useSettingsStore.getState().settings;
+    if (transfer.nasArchiveOwnerId !== undefined) {
+      recordFlow({
+        connector: 'opds',
+        direction: 'pull',
+        kind: 'books',
+        error: error ? this._!('Download failed') : undefined,
+      });
+      return;
+    }
     const isAudiobook = book?.format === 'ABS';
     // With no cloud copy to fall back on, this download was the file backends' alone.
     if (
@@ -664,13 +703,61 @@ class TransferManager {
     transfer: TransferItem,
     progressHandler: (p: ProgressPayload) => void,
     abortController: AbortController,
-  ): Promise<void> {
+  ): Promise<boolean | void> {
     const _ = this._!;
     const library = this.getLibrary!();
     const book = library.find((b) => b.hash === transfer.bookHash);
 
     if (!book) {
       throw new Error(_('Book not found in library'));
+    }
+
+    if (isNasArchiveBook(book) && transfer.type === 'download') {
+      const { signal } = abortController;
+      const appService = this.appService!;
+      const url = book.url!;
+      const getCurrentBook = () => {
+        if (signal.aborted || readNasArchiveAccount() !== transfer.nasArchiveOwnerId) return;
+        return this.getLibrary!().find((entry) => entry.hash === book.hash && !entry.deletedAt);
+      };
+      const path = getLocalBookFilename(book);
+      const download = async () => {
+        if (!getCurrentBook()) return null;
+        const needsDownload = !(await appService.exists(path, 'Books'));
+        if (needsDownload) {
+          const { downloadNasArchive } = await import('@/services/opds/nasArchiveDownload');
+          const archive = await downloadNasArchive(url, progressHandler, undefined, {
+            signal,
+            priority: 'low',
+            redirect: 'error',
+          });
+          try {
+            if (!getCurrentBook()) return null;
+            await appService.createDir(getDir(book), 'Books', true);
+            if (!getCurrentBook()) return null;
+            await appService.writeFile(path, 'Books', archive.file);
+            if (!getCurrentBook()) {
+              await appService.deleteFile(path, 'Books');
+              return null;
+            }
+          } finally {
+            await archive.release().catch((error) => console.warn('Archive cleanup failed:', error));
+          }
+        }
+        const latest = getCurrentBook();
+        if (!latest) return null;
+        await this.updateBook!({ ...latest, downloadedAt: latest.downloadedAt ?? Date.now() });
+        return needsDownload;
+      };
+      const locks = navigator.locks;
+      const downloaded = locks
+        ? await locks.request(`readest-nas-book:${book.hash}`, { signal }, download)
+        : await download();
+      if (downloaded === null && !signal.aborted) {
+        useTransferStore.getState().setTransferStatus(transfer.id, 'cancelled', undefined, 'policy');
+        abortController.abort();
+      }
+      return downloaded ?? false;
     }
 
     if (book.format === 'ABS' && transfer.type === 'download') {
@@ -814,7 +901,11 @@ class TransferManager {
       // Restore all transfers using the store's restore method
       // This preserves the original IDs and handles in_progress -> pending conversion
       const current = store.transfers;
-      store.restoreTransfers(data.transfers, data.isQueuePaused);
+      const account = readNasArchiveAccount();
+      const scoped = Object.fromEntries(Object.entries(data.transfers).filter(([, transfer]) =>
+        transfer.nasArchiveOwnerId === undefined || transfer.nasArchiveOwnerId === account,
+      ));
+      store.restoreTransfers(scoped, data.isQueuePaused);
       useTransferStore.setState((state) => ({ transfers: { ...state.transfers, ...current } }));
     } catch (error) {
       console.error('Failed to load transfer queue:', error);

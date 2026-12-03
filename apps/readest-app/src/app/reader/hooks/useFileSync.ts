@@ -5,6 +5,7 @@ import { useBookDataStore } from '@/store/bookDataStore';
 import { useReaderStore } from '@/store/readerStore';
 import { useBookProgress } from '@/store/readerProgressStore';
 import { useSettingsStore } from '@/store/settingsStore';
+import { isNasArchiveBook } from '@/utils/nasBooks';
 import { useQuotaStats } from '@/hooks/useQuotaStats';
 import { useTranslation } from '@/hooks/useTranslation';
 import { debounce } from '@/utils/debounce';
@@ -123,12 +124,13 @@ export const useFileSync = (bookKey: string) => {
   const progress = useBookProgress(bookKey);
 
   const { userProfilePlan } = useQuotaStats();
+  const localPreview = useBookDataStore((s) => isNasArchiveBook(s.getBookData(bookKey)?.book));
   // Every enabled third-party backend syncs this book in parallel (#5062);
   // Readest Cloud's native progress sync is useProgressSync's job, not this
   // hook's, and runs independently.
   const activeKinds = useMemo(
-    () => getActiveFileSyncBackends(settings, userProfilePlan ?? 'free'),
-    [settings, userProfilePlan],
+    () => (localPreview ? [] : getActiveFileSyncBackends(settings, userProfilePlan ?? 'free')),
+    [localPreview, settings, userProfilePlan],
   );
 
   /** Flips true on the first local change after a push, false right before each push. */
@@ -280,7 +282,7 @@ export const useFileSync = (bookKey: string) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [engineKey, appService, envConfig]);
 
-  const isReady = engines.length > 0;
+  const isReady = !localPreview && engines.length > 0;
 
   /**
    * Notify (once) that a backend's session expired so the user knows to

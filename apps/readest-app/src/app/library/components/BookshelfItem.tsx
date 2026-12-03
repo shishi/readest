@@ -1,6 +1,6 @@
 import clsx from 'clsx';
 import { useDndContext } from '@dnd-kit/core';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useEnv } from '@/context/EnvContext';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useTranslation } from '@/hooks/useTranslation';
@@ -14,6 +14,7 @@ import { getBookGoodreadsQuery, getGoodreadsSearchUrl } from '@/utils/goodreads'
 import { getOSPlatform } from '@/utils/misc';
 import { getBookPageCount, getSeriesIndex } from '@/utils/book';
 import { isAudiobook } from '@/utils/audiobook';
+import { isNasArchiveBook } from '@/utils/nasBooks';
 import { throttle } from '@/utils/throttle';
 import { LibraryCoverFitType, LibraryViewModeType } from '@/types/settings';
 import { FILE_REVEAL_LABELS, FILE_REVEAL_PLATFORMS } from '@/utils/os';
@@ -151,6 +152,11 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
   }, [dragActive]);
   const { settings } = useSettingsStore();
   const { openBook } = useOpenBook({ setLoading, handleBookDownload });
+  const coverDescriptionId = useId();
+  const availabilityDescriptionId =
+    'format' in item && isNasArchiveBook(item) && (!item.downloadedAt || transferProgress !== null)
+      ? coverDescriptionId
+      : undefined;
 
   const showBookDetailsModal = useCallback(async (book: Book) => {
     handleShowDetailsBook(book);
@@ -434,6 +440,9 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
       onTap: () => {
         if (!dragActive && !pressWasDragged.current) handleOpenItem();
       },
+      touch: appService?.hasContextMenu
+        ? undefined
+        : { threshold: 425, moveThreshold: 16, contextMenuTriggersLongPress: appService?.isAndroidApp },
       onContextMenu: (e) => {
         if (appService?.hasContextMenu) {
           handleContextMenu({ x: e.clientX, y: e.clientY });
@@ -442,7 +451,7 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
         }
       },
     },
-    [isSelectMode, handleSelectItem, handleOpenItem, handleContextMenu, dragEnabled, dragActive],
+    ['hash' in item ? item.hash : item.id],
   );
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -485,6 +494,7 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
         role='button'
         ref={itemRef}
         tabIndex={0}
+        aria-describedby={availabilityDescriptionId}
         aria-label={
           'format' in item
             ? [
@@ -503,6 +513,7 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
         }
         style={{
           transition: 'transform 0.2s',
+          WebkitTouchCallout: 'none',
         }}
         onKeyDown={handleKeyDown}
         onPointerEnter={() => {
@@ -538,6 +549,7 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
               isSelectMode={isSelectMode}
               bookSelected={itemSelected}
               transferProgress={transferProgress}
+              availabilityDescriptionId={availabilityDescriptionId}
               handleBookUpload={handleBookUpload}
               handleBookDownload={handleBookDownload}
               showBookDetailsModal={showBookDetailsModal}

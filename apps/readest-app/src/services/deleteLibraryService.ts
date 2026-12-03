@@ -1,3 +1,4 @@
+import { canViewNasArchiveBook, readNasArchiveAccount } from '@/utils/nasBooks';
 import { AppService } from '@/types/system';
 import { deleteCloudLibrary } from '@/libs/user';
 
@@ -15,10 +16,16 @@ import { deleteCloudLibrary } from '@/libs/user';
  * deleted and clearing the library on every other signed-in device.
  */
 export const deleteAllBooks = async (appService: AppService): Promise<void> => {
+  const account = readNasArchiveAccount();
+  const checkAccount = () => {
+    if (readNasArchiveAccount() !== account) throw new Error('The active account changed');
+  };
   await deleteCloudLibrary();
+  checkAccount();
 
   const books = await appService.loadLibraryBooks();
-  for (const book of books) {
+  for (const book of books.filter((book) => canViewNasArchiveBook(book, account))) {
+    checkAccount();
     try {
       // 'purge' erases the whole Books/<hash>/ dir — the book file, cover,
       // config.json (progress, bookmarks, annotations), nav.json and the TTS
@@ -32,5 +39,7 @@ export const deleteAllBooks = async (appService: AppService): Promise<void> => {
     }
   }
 
+  checkAccount();
   await appService.saveLibraryBooks([], { replace: true });
+  checkAccount();
 };
