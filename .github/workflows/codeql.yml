@@ -89,7 +89,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Rust analysis takes ~7 minutes; on PRs, run it only when Rust changed.
-      # Pushes to main and the weekly schedule always analyze Rust.
+      # Pushes to shishi and the weekly schedule always analyze Rust.
       - name: Detect Rust changes
         id: changes
         if: matrix.language == 'rust' && github.event_name == 'pull_request'
@@ -145,7 +145,7 @@ jobs:
           category: '/language:${{matrix.language}}'
 
       # A skipped category would leave the PR's code scanning check unable to
-      # compare with main ("1 configuration not found"). Upload an empty Rust
+      # compare with shishi ("1 configuration not found"). Upload an empty Rust
       # result so the configuration is still present.
       - name: Write empty Rust SARIF
         if: steps.changes.outputs.rust == 'false'

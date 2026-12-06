@@ -7,6 +7,10 @@ on:
 
 permissions: read-all
 
+concurrency:
+  group: nix-flake-update
+  cancel-in-progress: false
+
 jobs:
   nix-flake-update:
     permissions:
@@ -38,5 +42,10 @@ jobs:
           PR_NUMBER: ${{ steps.update.outputs.pull-request-number }}
         run: |
           gh pr checkout "$PR_NUMBER"
+          built_sha=$(git rev-parse HEAD)
           nix build -L
-          gh pr merge "$PR_NUMBER" --squash --delete-branch
+          nix flake check --all-systems -L
+          git fetch origin shishi
+          git merge-base --is-ancestor FETCH_HEAD "$built_sha" \
+            || { echo "shishi moved during the build; leaving the PR open" >&2; exit 1; }
+          gh pr merge "$PR_NUMBER" --squash --delete-branch --match-head-commit "$built_sha"
