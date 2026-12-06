@@ -19,8 +19,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: DeterminateSystems/determinate-nix-action@4b040423529d49b1a19ba918742e0aa9aa95031a
       - uses: DeterminateSystems/update-flake-lock@da03c0f078bc4b2c37ee4f7e072d34bf8f188bb3
+        id: update
         with:
           pr-title: "chore(nix): update flake inputs"
           pr-labels: |
             dependencies
             automated
+      # Pull requests opened with GITHUB_TOKEN do not trigger other workflows,
+      # so build the updated flake here and merge only when it succeeds.
+      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866
+        if: steps.update.outputs.pull-request-number != ''
+        with:
+          name: readest
+      - name: Build and merge the update
+        if: steps.update.outputs.pull-request-number != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.update.outputs.pull-request-number }}
+        run: |
+          gh pr checkout "$PR_NUMBER"
+          nix build -L
+          gh pr merge "$PR_NUMBER" --squash --delete-branch
