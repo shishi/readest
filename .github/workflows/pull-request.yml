@@ -1,9 +1,9 @@
 name: PR checks
 on:
   push:
-    branches: [main]
+    branches: [shishi]
   pull_request:
-    branches: [main]
+    branches: [shishi]
 permissions:
   contents: read
 jobs:

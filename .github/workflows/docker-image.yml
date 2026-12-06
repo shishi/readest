@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - main
+      - shishi
   release:
     types:
       - published
@@ -134,7 +134,7 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository_owner }}/readest
           tags: |
-            type=raw,value=main,enable={{is_default_branch}}
+            type=raw,value=shishi,enable={{is_default_branch}}
             type=raw,value=latest,enable={{is_default_branch}}
             type=raw,value=latest,enable=${{ github.event_name == 'release' }}
             type=semver,pattern={{version}},enable=${{ github.event_name == 'release' }}
@@ -150,7 +150,7 @@ jobs:
             ghcr.io/${{ github.repository_owner }}/readest
             docker.io/${{ secrets.DOCKERHUB_USERNAME }}/readest
           tags: |
-            type=raw,value=main,enable={{is_default_branch}}
+            type=raw,value=shishi,enable={{is_default_branch}}
             type=raw,value=latest,enable={{is_default_branch}}
             type=raw,value=latest,enable=${{ github.event_name == 'release' }}
             type=semver,pattern={{version}},enable=${{ github.event_name == 'release' }}
