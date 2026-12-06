@@ -181,7 +181,9 @@ const BookCellInner: React.FC<BookCellProps> = ({
   const { book, bookDoc } = bookData || {};
   const nasHash = book && isNasArchiveBook(book) ? book.hash : undefined;
   const { envConfig } = useEnv();
-  const reading = useReaderProgressStore((state) => !!nasHash && !!state.progresses[bookKey]?.location);
+  const reading = useReaderProgressStore(
+    (state) => !!nasHash && !!state.progresses[bookKey]?.location,
+  );
   useEffect(() => {
     if (!nasHash || !reading) return;
     const queue = async () => {

@@ -376,7 +376,8 @@ export const useBooksSync = () => {
       if (newBook.metadata?.language) {
         newBook.primaryLanguage = getPrimaryLanguage(newBook.metadata.language);
       }
-      if (isNasArchiveBook(newBook) && !isSyncCategoryEnabled('progress')) newBook.progress = undefined;
+      if (isNasArchiveBook(newBook) && !isSyncCategoryEnabled('progress'))
+        newBook.progress = undefined;
       newBook.syncedAt = Date.now();
       updatedLibrary.push(newBook);
     };

@@ -17,9 +17,10 @@ export const openNasArchivePreview = (url: string, title?: string, author?: stri
   const reference = getNasArchiveReference(url);
   if (!reference) throw new Error('Invalid NAS archive URL');
   const book: Book = {
-    hash: ownerId || localStorage.getItem(NAS_LEGACY_HISTORY_OWNER)
-      ? getNasArchiveBookHash(reference, ownerId)
-      : md5(`readest-nas-preview:${url}`),
+    hash:
+      ownerId || localStorage.getItem(NAS_LEGACY_HISTORY_OWNER)
+        ? getNasArchiveBookHash(reference, ownerId)
+        : md5(`readest-nas-preview:${url}`),
     nasArchiveOwnerId: ownerId,
     format: 'CBZ',
     title: title || getURLFilename(url),

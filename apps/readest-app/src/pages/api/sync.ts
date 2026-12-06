@@ -810,8 +810,10 @@ export async function POST(req: NextRequest) {
       hash?: string;
       bookHash?: string;
     };
-    return (nasArchiveOwnerId !== undefined && nasArchiveOwnerId !== user.id) ||
-      !canAccessNasHistoryHash(hash ?? bookHash ?? '', user.id);
+    return (
+      (nasArchiveOwnerId !== undefined && nasArchiveOwnerId !== user.id) ||
+      !canAccessNasHistoryHash(hash ?? bookHash ?? '', user.id)
+    );
   });
   const hasDifferentNasStats = [...statBooks, ...statPages].some(
     ({ book_hash }) => !canAccessNasHistoryHash(book_hash, user.id),
@@ -1013,7 +1015,10 @@ export async function POST(req: NextRequest) {
           if (table === 'books') {
             // `dbRec` is DBBook | DBBookConfig; in the 'books' branch it is always DBBook.
             const clientBook = dbRec as DBBook;
-            if (clientBook.progress === undefined && (original as { nasArchiveOwnerId?: string }).nasArchiveOwnerId) {
+            if (
+              clientBook.progress === undefined &&
+              (original as { nasArchiveOwnerId?: string }).nasArchiveOwnerId
+            ) {
               clientBook.progress = (serverData as unknown as DBBook).progress;
             }
             // `serverData` is BookDataRecord but the DB row carries the status +

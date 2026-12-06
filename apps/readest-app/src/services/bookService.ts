@@ -309,7 +309,7 @@ export async function getCachedImageUrl(ctx: CoverContext, pathOrUrl: string): P
 export async function generateCoverImageUrl(ctx: CoverContext, book: Book): Promise<string> {
   if (ctx.appPlatform !== 'web') return getCoverImageUrl(ctx, book);
   const cover = await getCoverImageBlobUrl(ctx, book);
-  return cover.startsWith('blob:') ? cover : getNasArchiveCoverUrl(book.url) ?? cover;
+  return cover.startsWith('blob:') ? cover : (getNasArchiveCoverUrl(book.url) ?? cover);
 }
 
 function imageToArrayBuffer(
@@ -783,7 +783,11 @@ export async function importBook(
         let firstMatch = lookupIndex
           ? (lookupIndex.byMetaKey.get(metaKey) ?? []).find((b) => !b.deletedAt)
           : books.find(
-              (b) => b.metaHash === metaHash && b.format === format && !b.deletedAt && !isNasArchiveBook(b),
+              (b) =>
+                b.metaHash === metaHash &&
+                b.format === format &&
+                !b.deletedAt &&
+                !isNasArchiveBook(b),
             );
         // The metaHash of a calibre-built file moves with every export, so a
         // re-downloaded update of a book already in the library misses above
@@ -794,7 +798,11 @@ export async function importBook(
           firstMatch = lookupIndex
             ? (lookupIndex.byStableKey.get(stableKey) ?? []).find((b) => !b.deletedAt)
             : books.find(
-                (b) => !b.deletedAt && b.format === format && !isNasArchiveBook(b) && getStableBookHash(b) === stableHash,
+                (b) =>
+                  !b.deletedAt &&
+                  b.format === format &&
+                  !isNasArchiveBook(b) &&
+                  getStableBookHash(b) === stableHash,
               );
         }
         if (firstMatch) {

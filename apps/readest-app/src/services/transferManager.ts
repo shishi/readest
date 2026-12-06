@@ -229,7 +229,14 @@ class TransferManager {
     }
 
     const transferId = isNasArchiveBook(book)
-      ? store.addTransfer(book.hash, book.title, 'download', priority, isBackground, book.nasArchiveOwnerId ?? '')
+      ? store.addTransfer(
+          book.hash,
+          book.title,
+          'download',
+          priority,
+          isBackground,
+          book.nasArchiveOwnerId ?? '',
+        )
       : store.addTransfer(book.hash, book.title, 'download', priority, isBackground);
     this.persistQueue();
     this.processQueue();
@@ -534,7 +541,8 @@ class TransferManager {
       if (transfer.kind === 'replica') {
         await this.executeReplicaTransfer(transfer, progressHandler, abortController);
       } else {
-        transferred = (await this.executeBookTransfer(transfer, progressHandler, abortController)) !== false;
+        transferred =
+          (await this.executeBookTransfer(transfer, progressHandler, abortController)) !== false;
       }
       // A transfer that cannot stop mid-flight must not report success once cancelled.
       if (abortController.signal.aborted) return;
@@ -578,7 +586,8 @@ class TransferManager {
       ) {
         // Schedule retry with exponential backoff
         const delay = RETRY_DELAY_BASE_MS * Math.pow(2, currentTransfer.retryCount);
-        if (transfer.nasArchiveOwnerId !== undefined) this.nasDownloadsWaitingToRetry.add(transfer.id);
+        if (transfer.nasArchiveOwnerId !== undefined)
+          this.nasDownloadsWaitingToRetry.add(transfer.id);
         currentStore.incrementRetryCount(transfer.id);
         currentStore.setTransferStatus(
           transfer.id,
@@ -741,7 +750,9 @@ class TransferManager {
               return null;
             }
           } finally {
-            await archive.release().catch((error) => console.warn('Archive cleanup failed:', error));
+            await archive
+              .release()
+              .catch((error) => console.warn('Archive cleanup failed:', error));
           }
         }
         const latest = getCurrentBook();
@@ -754,7 +765,9 @@ class TransferManager {
         ? await locks.request(`readest-nas-book:${book.hash}`, { signal }, download)
         : await download();
       if (downloaded === null && !signal.aborted) {
-        useTransferStore.getState().setTransferStatus(transfer.id, 'cancelled', undefined, 'policy');
+        useTransferStore
+          .getState()
+          .setTransferStatus(transfer.id, 'cancelled', undefined, 'policy');
         abortController.abort();
       }
       return downloaded ?? false;
@@ -902,9 +915,12 @@ class TransferManager {
       // This preserves the original IDs and handles in_progress -> pending conversion
       const current = store.transfers;
       const account = readNasArchiveAccount();
-      const scoped = Object.fromEntries(Object.entries(data.transfers).filter(([, transfer]) =>
-        transfer.nasArchiveOwnerId === undefined || transfer.nasArchiveOwnerId === account,
-      ));
+      const scoped = Object.fromEntries(
+        Object.entries(data.transfers).filter(
+          ([, transfer]) =>
+            transfer.nasArchiveOwnerId === undefined || transfer.nasArchiveOwnerId === account,
+        ),
+      );
       store.restoreTransfers(scoped, data.isQueuePaused);
       useTransferStore.setState((state) => ({ transfers: { ...state.transfers, ...current } }));
     } catch (error) {

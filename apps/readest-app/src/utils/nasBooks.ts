@@ -73,8 +73,12 @@ export const canViewNasArchiveBook = (book: Book, account: string): boolean => {
 
 export const canSyncNasArchiveBook = (book: Book, account: string): boolean => {
   const reference = book.url && getNasArchiveReference(book.url);
-  return !!reference && !!account && book.nasArchiveOwnerId === account &&
-    book.hash === getNasArchiveBookHash(reference, account);
+  return (
+    !!reference &&
+    !!account &&
+    book.nasArchiveOwnerId === account &&
+    book.hash === getNasArchiveBookHash(reference, account)
+  );
 };
 
 export const getNasArchiveCoverUrl = (url?: string): string | undefined => {

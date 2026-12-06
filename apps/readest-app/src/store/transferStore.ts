@@ -190,7 +190,14 @@ export const useTransferStore = create<TransferState>((set, get) => ({
 
   setIsTransferQueueOpen: (isOpen) => set({ isTransferQueueOpen: isOpen }),
 
-  addTransfer: (bookHash, bookTitle, type, priority = 10, isBackground = false, nasArchiveOwnerId) => {
+  addTransfer: (
+    bookHash,
+    bookTitle,
+    type,
+    priority = 10,
+    isBackground = false,
+    nasArchiveOwnerId,
+  ) => {
     const id = generateTransferId();
     const transfer: TransferItem = {
       id,

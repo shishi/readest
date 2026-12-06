@@ -455,7 +455,10 @@ export function PublicationView({
                         type='button'
                         onClick={() => handleActionButton(preferred.href!, preferred.type)}
                         disabled={busy}
-                        className={clsx(readArchiveUrl ? FLAT_ACTION : SOLID_ACTION, 'min-w-20 rounded-3xl px-4')}
+                        className={clsx(
+                          readArchiveUrl ? FLAT_ACTION : SOLID_ACTION,
+                          'min-w-20 rounded-3xl px-4',
+                        )}
                       >
                         {primaryLabel}
                       </button>

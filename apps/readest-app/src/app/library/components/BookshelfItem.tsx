@@ -442,7 +442,11 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
       },
       touch: appService?.hasContextMenu
         ? undefined
-        : { threshold: 425, moveThreshold: 16, contextMenuTriggersLongPress: appService?.isAndroidApp },
+        : {
+            threshold: 425,
+            moveThreshold: 16,
+            contextMenuTriggersLongPress: appService?.isAndroidApp,
+          },
       onContextMenu: (e) => {
         if (appService?.hasContextMenu) {
           handleContextMenu({ x: e.clientX, y: e.clientY });

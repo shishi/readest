@@ -12,7 +12,9 @@ vi.mock('@/hooks/useTranslation', () => ({
     text.replace(/\{\{(\w+)\}\}/g, (_, key: string) => String(values?.[key] ?? '')),
 }));
 vi.mock('@/hooks/useResponsiveSize', () => ({ useResponsiveSize: (size: number) => size }));
-vi.mock('@/hooks/useMedianPageDurationSecs', () => ({ useMedianPageDurationSecs: () => undefined }));
+vi.mock('@/hooks/useMedianPageDurationSecs', () => ({
+  useMedianPageDurationSecs: () => undefined,
+}));
 vi.mock('@/components/BookCover', () => ({ default: () => null }));
 
 const book: Book = {
@@ -45,7 +47,9 @@ it('shows a NAS cover overlay until the download finishes', () => {
   rerender(<BookItem {...props} book={book} transferProgress={48} />);
   expect(screen.queryByRole('img', { name: 'Streaming' })).toBeNull();
   expect(
-    screen.getByRole('progressbar', { name: 'Downloading NAS Comic' }).getAttribute('aria-valuenow'),
+    screen
+      .getByRole('progressbar', { name: 'Downloading NAS Comic' })
+      .getAttribute('aria-valuenow'),
   ).toBe('48');
 
   rerender(<BookItem {...props} book={{ ...book, downloadedAt: 2 }} />);
@@ -81,7 +85,9 @@ it('keeps the book title as its button name and describes availability when focu
         transferProgress={{}}
       />,
     );
-    expect(screen.getByRole('button', { name: 'NAS Comic', description: 'Streaming' })).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'NAS Comic', description: 'Streaming' }),
+    ).toBeTruthy();
   } finally {
     vi.unstubAllGlobals();
   }

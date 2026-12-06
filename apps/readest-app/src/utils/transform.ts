@@ -1,4 +1,8 @@
-import { getNasArchiveBookHash, isNasArchiveReference, resolveNasArchiveReference } from '@/utils/nasBooks';
+import {
+  getNasArchiveBookHash,
+  isNasArchiveReference,
+  resolveNasArchiveReference,
+} from '@/utils/nasBooks';
 import {
   Book,
   BookConfig,
@@ -112,8 +116,11 @@ export const transformBookToDB = (book: unknown, userId: string): DBBook => {
     nasArchiveOwnerId,
   } = book as Book;
   const nasPath = metadata?.nasArchivePath;
-  const nasSource = nasArchiveOwnerId === userId && isNasArchiveReference(nasPath) &&
-    hash === getNasArchiveBookHash(nasPath, userId) && format === 'CBZ';
+  const nasSource =
+    nasArchiveOwnerId === userId &&
+    isNasArchiveReference(nasPath) &&
+    hash === getNasArchiveBookHash(nasPath, userId) &&
+    format === 'CBZ';
 
   return {
     user_id: userId,
@@ -213,8 +220,12 @@ export const transformBookFromDB = (dbBook: DBBook): Book => {
     restoreAbsBookFields(book);
   }
   const path = book.metadata?.nasArchivePath;
-  if (book.format === 'CBZ' && dbBook.user_id && isNasArchiveReference(path) &&
-      book.hash === getNasArchiveBookHash(path, dbBook.user_id)) {
+  if (
+    book.format === 'CBZ' &&
+    dbBook.user_id &&
+    isNasArchiveReference(path) &&
+    book.hash === getNasArchiveBookHash(path, dbBook.user_id)
+  ) {
     const url = resolveNasArchiveReference(path);
     if (url) {
       book.url = url;

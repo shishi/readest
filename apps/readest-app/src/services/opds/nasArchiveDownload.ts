@@ -48,12 +48,16 @@ const leaseArchiveStorage = async (root: FileSystemDirectoryHandle) => {
   }
 
   let unlock = () => {};
-  const lifetime = new Promise<void>((resolve) => { unlock = resolve; });
+  const lifetime = new Promise<void>((resolve) => {
+    unlock = resolve;
+  });
   await new Promise<void>((resolve, reject) => {
-    void locks.request(archiveLock, { mode: 'shared' }, async () => {
-      resolve();
-      await lifetime;
-    }).catch(reject);
+    void locks
+      .request(archiveLock, { mode: 'shared' }, async () => {
+        resolve();
+        await lifetime;
+      })
+      .catch(reject);
   });
   return unlock;
 };
@@ -153,7 +157,12 @@ export const downloadNasArchive = async (
   const filename = getURLFilename(new URL(url, globalThis.location?.href).href);
   const archive = await createTemporaryArchive();
   if (!archive) {
-    const { blob, headers: rawResponseHeaders } = await webDownload(url, onProgress, headers, options);
+    const { blob, headers: rawResponseHeaders } = await webDownload(
+      url,
+      onProgress,
+      headers,
+      options,
+    );
     const responseHeaders = new Headers(rawResponseHeaders);
     const total = getBodyLength(responseHeaders);
     if (responseHeaders.has('Content-Range') || (total !== undefined && blob.size !== total)) {

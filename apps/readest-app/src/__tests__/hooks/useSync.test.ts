@@ -28,7 +28,10 @@ describe('countSyncedRecords', () => {
   test('counts NAS history whose source is valid for the signed-in account', () => {
     localStorage.setItem('user', JSON.stringify({ id: 'user' }));
     const nas = {
-      ...rec({ book_hash: 'nas_ee11cbb19052e40b07aac0ca060c23ee_15384d7dc2e4ef7a8a57545d1ca0f14f', uploaded_at: null }),
+      ...rec({
+        book_hash: 'nas_ee11cbb19052e40b07aac0ca060c23ee_15384d7dc2e4ef7a8a57545d1ca0f14f',
+        uploaded_at: null,
+      }),
       format: 'CBZ',
       metadata: JSON.stringify({ nasArchivePath: '/nas-books/book.cbz?dl' }),
     };

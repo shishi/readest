@@ -397,12 +397,20 @@ export function useSync(bookKey?: string) {
             ...book.metadata,
             nasArchivePath: getNasArchiveReference(book.url!),
           };
-          return [{ ...book, metadata, progress: isSyncCategoryEnabled('progress') ? book.progress : undefined }];
+          return [
+            {
+              ...book,
+              metadata,
+              progress: isSyncCategoryEnabled('progress') ? book.progress : undefined,
+            },
+          ];
         });
         if (syncableBooks?.length) {
           const configs = [];
           if (isSyncCategoryEnabled('progress')) {
-            const firstNasRecords = syncableBooks.filter((book) => !book.syncedAt && isNasArchiveBook(book));
+            const firstNasRecords = syncableBooks.filter(
+              (book) => !book.syncedAt && isNasArchiveBook(book),
+            );
             if (firstNasRecords.length) {
               const appService = await envConfig.getAppService();
               const settings = useSettingsStore.getState().settings;
@@ -428,10 +436,11 @@ export function useSync(bookKey?: string) {
       }
       if (op === 'pull' || op === 'both') {
         const account = readNasArchiveAccount();
-        const accountChanged = !!account && localStorage.getItem(BOOKS_SYNC_ACCOUNT_KEY) !== account;
+        const accountChanged =
+          !!account && localStorage.getItem(BOOKS_SYNC_ACCOUNT_KEY) !== account;
         return await pullChanges(
           'books',
-          accountChanged ? 0 : since ?? lastSyncedAtBooks + 1,
+          accountChanged ? 0 : (since ?? lastSyncedAtBooks + 1),
           setLastSyncedAtBooks,
           setSyncingBooks,
         );
@@ -445,7 +454,8 @@ export function useSync(bookKey?: string) {
   const syncConfigs = useCallback(
     async (bookConfigs?: BookConfig[], bookId?: string, metaHash?: string, op: SyncOp = 'both') => {
       const book = bookId
-        ? useLibraryStore.getState().getBookByHash(bookId) ?? useBookDataStore.getState().getBookData(bookId)?.book
+        ? (useLibraryStore.getState().getBookByHash(bookId) ??
+          useBookDataStore.getState().getBookData(bookId)?.book)
         : undefined;
       const nasArchive = book && isNasArchiveBook(book);
       if (nasArchive) {
@@ -457,7 +467,11 @@ export function useSync(bookKey?: string) {
       let writtenConfigs: BookConfig[] | undefined;
       if ((op === 'push' || op === 'both') && bookConfigs?.length) {
         const configs = nasArchive
-          ? bookConfigs.map((config) => ({ ...config, metaHash: undefined, nasArchiveOwnerId: book.nasArchiveOwnerId }))
+          ? bookConfigs.map((config) => ({
+              ...config,
+              metaHash: undefined,
+              nasArchiveOwnerId: book.nasArchiveOwnerId,
+            }))
           : bookConfigs;
         const pushed = await pushChanges({ configs });
         if (pushed && bookId && bookKey) {
@@ -486,7 +500,8 @@ export function useSync(bookKey?: string) {
   const syncNotes = useCallback(
     async (bookNotes?: BookNote[], bookId?: string, metaHash?: string, op: SyncOp = 'both') => {
       const book = bookId
-        ? useLibraryStore.getState().getBookByHash(bookId) ?? useBookDataStore.getState().getBookData(bookId)?.book
+        ? (useLibraryStore.getState().getBookByHash(bookId) ??
+          useBookDataStore.getState().getBookData(bookId)?.book)
         : undefined;
       const nasArchive = book && isNasArchiveBook(book);
       if (nasArchive) {
@@ -498,7 +513,11 @@ export function useSync(bookKey?: string) {
       let pushed: boolean | undefined;
       if ((op === 'push' || op === 'both') && bookNotes?.length) {
         const notes = nasArchive
-          ? bookNotes.map((note) => ({ ...note, metaHash: undefined, nasArchiveOwnerId: book.nasArchiveOwnerId }))
+          ? bookNotes.map((note) => ({
+              ...note,
+              metaHash: undefined,
+              nasArchiveOwnerId: book.nasArchiveOwnerId,
+            }))
           : bookNotes;
         pushed = Boolean(await pushChanges({ notes }));
         if (pushed && bookId && bookKey) {

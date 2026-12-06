@@ -52,9 +52,8 @@ export const findBookByOPDSSources = async (
   if (!input.catalogId || sourceUrls.length === 0 || input.library.length === 0) return null;
 
   const nasSourceUrls = sourceUrls.filter(isSameOriginNasArchiveURL);
-  const nasSourceMatch = nasSourceUrls.length > 0
-    ? `OR source_url IN (${nasSourceUrls.map(() => '?').join(', ')})`
-    : '';
+  const nasSourceMatch =
+    nasSourceUrls.length > 0 ? `OR source_url IN (${nasSourceUrls.map(() => '?').join(', ')})` : '';
   const rows = await withOPDSDb(appService, (db) =>
     db.select<{ book_hash: string }>(
       `

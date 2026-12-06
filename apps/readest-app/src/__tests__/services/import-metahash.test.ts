@@ -34,7 +34,11 @@ vi.mock('@/libs/storage', () => ({
 
 import { BaseAppService } from '@/services/appService';
 import { WebAppService } from '@/services/webAppService';
-import { buildBookLookupIndex, generateCoverImageUrl, refreshBookMetadata } from '@/services/bookService';
+import {
+  buildBookLookupIndex,
+  generateCoverImageUrl,
+  refreshBookMetadata,
+} from '@/services/bookService';
 
 // Concrete test subclass of BaseAppService with mocked fs
 class TestAppService extends BaseAppService {
@@ -166,7 +170,11 @@ describe('importBook metaHash deduplication', () => {
       url: `${window.location.origin}/nas-books/%E6%9C%AC%20A.zip?dl`,
       downloadedAt: null,
     });
-    const ctx = { fs: service.getFs(), appPlatform: 'web' as const, localBooksDir: '/Readest/Books' };
+    const ctx = {
+      fs: service.getFs(),
+      appPlatform: 'web' as const,
+      localBooksDir: '/Readest/Books',
+    };
     ctx.fs.getBlobURL.mockResolvedValueOnce(`/Readest/Books/${book.hash}/cover.png`);
 
     expect(await generateCoverImageUrl(ctx, book)).toBe(

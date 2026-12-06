@@ -1,6 +1,11 @@
 import { AppService, FileSystem, SaveLibraryBooksOptions } from '@/types/system';
 import { Book } from '@/types/book';
-import { getConfigFilename, getCoverFilename, getLibraryFilename, getLocalBookFilename } from '@/utils/book';
+import {
+  getConfigFilename,
+  getCoverFilename,
+  getLibraryFilename,
+  getLocalBookFilename,
+} from '@/utils/book';
 import {
   canViewNasArchiveBook,
   getNasArchiveBookHash,
@@ -26,7 +31,9 @@ export async function getPrivateNasArchiveHashes(
       if (typeof data !== 'string') continue;
       const books: Book[] = JSON.parse(data);
       if (!Array.isArray(books)) continue;
-      return new Set(books.filter((book) => !canViewNasArchiveBook(book, account)).map(({ hash }) => hash));
+      return new Set(
+        books.filter((book) => !canViewNasArchiveBook(book, account)).map(({ hash }) => hash),
+      );
     } catch {
       // Fall back to the backup used by the regular library loader.
     }
@@ -56,9 +63,17 @@ export async function loadLibraryBooks(
 
   const books = await safeLoadJSON<Book[]>(fs, libraryFilename, 'Books', []);
   const account = readNasArchiveAccount();
-  const signIn = Date.parse(typeof window === 'undefined' ? '' : localStorage.getItem(NAS_LEGACY_HISTORY_SIGN_IN) ?? '');
-  const legacy = books.filter((book) => book.nasArchiveOwnerId === undefined &&
-    book.createdAt >= signIn && book.updatedAt >= signIn && book.url && getNasArchiveReference(book.url));
+  const signIn = Date.parse(
+    typeof window === 'undefined' ? '' : (localStorage.getItem(NAS_LEGACY_HISTORY_SIGN_IN) ?? ''),
+  );
+  const legacy = books.filter(
+    (book) =>
+      book.nasArchiveOwnerId === undefined &&
+      book.createdAt >= signIn &&
+      book.updatedAt >= signIn &&
+      book.url &&
+      getNasArchiveReference(book.url),
+  );
   if (account && legacy.length && localStorage.getItem(NAS_LEGACY_HISTORY_OWNER) === account) {
     const existing = new Set(books.map(({ hash }) => hash));
     const migrated: Book[] = [];
@@ -71,18 +86,27 @@ export async function loadLibraryBooks(
         for (const filename of [getConfigFilename, getCoverFilename]) {
           const oldPath = filename(book);
           const newPath = filename(next);
-          if (await fs.exists(oldPath, 'Books') && !(await fs.exists(newPath, 'Books'))) {
+          if ((await fs.exists(oldPath, 'Books')) && !(await fs.exists(newPath, 'Books'))) {
             await fs.copyFile(oldPath, 'Books', newPath, 'Books');
           }
         }
         existing.add(hash);
         migrated.push(next);
       }
-      migrated.push({ ...book, nasArchiveOwnerId: account, deletedAt: book.deletedAt ?? Date.now() });
+      migrated.push({
+        ...book,
+        nasArchiveOwnerId: account,
+        deletedAt: book.deletedAt ?? Date.now(),
+      });
     }
     await saveLibraryBooks(fs, migrated);
     const replacements = new Map(migrated.map((book) => [book.hash, book]));
-    books.splice(0, books.length, ...books.filter((book) => !replacements.has(book.hash)), ...migrated);
+    books.splice(
+      0,
+      books.length,
+      ...books.filter((book) => !replacements.has(book.hash)),
+      ...migrated,
+    );
   }
   const visible = books.filter((book) => canViewNasArchiveBook(book, account));
 
@@ -90,7 +114,7 @@ export async function loadLibraryBooks(
     book.coverImageUrl = await generateCoverImageUrl(book);
     if (isNasArchiveBook(book)) {
       const saved = await fs.exists(getLocalBookFilename(book), 'Books');
-      book.downloadedAt = saved ? book.downloadedAt ?? Date.now() : null;
+      book.downloadedAt = saved ? (book.downloadedAt ?? Date.now()) : null;
     }
     book.updatedAt ??= book.lastUpdated || Date.now();
   });
@@ -110,10 +134,17 @@ export async function saveLibraryBooks(
     const account = readNasArchiveAccount();
     const existing = await safeLoadJSON<Book[]>(fs, getLibraryFilename(), 'Books', []);
     const hidden = existing.filter((book) => !canViewNasArchiveBook(book, account));
-    const legacyNasTombstones = existing.filter((book) => book.deletedAt &&
-      book.nasArchiveOwnerId === account && book.url &&
-      getNasArchiveReference(book.url) && !isNasHistoryHash(book.hash));
-    const retained = new Map([...hidden, ...legacyNasTombstones, ...incoming].map((book) => [book.hash, book]));
+    const legacyNasTombstones = existing.filter(
+      (book) =>
+        book.deletedAt &&
+        book.nasArchiveOwnerId === account &&
+        book.url &&
+        getNasArchiveReference(book.url) &&
+        !isNasHistoryHash(book.hash),
+    );
+    const retained = new Map(
+      [...hidden, ...legacyNasTombstones, ...incoming].map((book) => [book.hash, book]),
+    );
     await safeSaveJSON(fs, getLibraryFilename(), 'Books', [...retained.values()]);
     return;
   }

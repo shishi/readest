@@ -1,4 +1,8 @@
-import { canAccessNasHistoryHash, canViewNasArchiveBook, readNasArchiveAccount } from '@/utils/nasBooks';
+import {
+  canAccessNasHistoryHash,
+  canViewNasArchiveBook,
+  readNasArchiveAccount,
+} from '@/utils/nasBooks';
 import { getPrivateNasArchiveHashes } from '@/services/libraryService';
 import { mergeBookshelfStates } from '@/services/bookshelves/state';
 import type { Configuration, FileEntry, ZipWriter } from '@zip.js/zip.js';
@@ -359,9 +363,14 @@ async function collectBackupEntries(
   // Generate canonical library.json from the current storage backend
   const account = readNasArchiveAccount();
   const loadedBooks = includeLibrary ? await appService.loadLibraryBooks() : [];
-  const privateNasHashes = includeLibrary ? await getPrivateNasArchiveHashes(appService, account) : new Set<string>();
-  const canExport = (hash: string) => !privateNasHashes.has(hash) && canAccessNasHistoryHash(hash, account);
-  const books = loadedBooks.filter((book) => canViewNasArchiveBook(book, account) && canExport(book.hash));
+  const privateNasHashes = includeLibrary
+    ? await getPrivateNasArchiveHashes(appService, account)
+    : new Set<string>();
+  const canExport = (hash: string) =>
+    !privateNasHashes.has(hash) && canAccessNasHistoryHash(hash, account);
+  const books = loadedBooks.filter(
+    (book) => canViewNasArchiveBook(book, account) && canExport(book.hash),
+  );
   if (includeLibrary) {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const libraryBooks = books.map(({ coverImageUrl, ...rest }) => rest);

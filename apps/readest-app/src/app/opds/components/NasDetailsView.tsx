@@ -50,7 +50,9 @@ export function NasDetailsView({
 
   return (
     <section className='@container flex min-h-0 flex-1 flex-col px-4 pb-4'>
-      <div className={`${columns} border-base-300 text-base-content/70 shrink-0 border-b py-2 text-sm`}>
+      <div
+        className={`${columns} border-base-300 text-base-content/70 shrink-0 border-b py-2 text-sm`}
+      >
         <span className='col-start-2'>{_('File Name')}</span>
         <span className='hidden @sm:block'>{_('Date modified')}</span>
       </div>

@@ -98,8 +98,9 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     const { library, hashIndex } = get();
     const idx = hashIndex.get(hash);
     const stored = idx === undefined ? undefined : library[idx];
-    const book = stored && canViewNasArchiveBook(stored, readNasArchiveAccount()) ? stored : undefined;
-    return book && !book.deletedAt ? book : getNasArchivePreview(hash) ?? book;
+    const book =
+      stored && canViewNasArchiveBook(stored, readNasArchiveAccount()) ? stored : undefined;
+    return book && !book.deletedAt ? book : (getNasArchivePreview(hash) ?? book);
   },
 
   setCurrentBookshelf: (bookshelf: Book[]) => {

@@ -351,10 +351,14 @@ describe('bookDataStore', () => {
       };
     }
 
-    test('saves the online archive in the library so it can reopen after close', async ({ onTestFinished }) => {
+    test('saves the online archive in the library so it can reopen after close', async ({
+      onTestFinished,
+    }) => {
       vi.stubGlobal('window', { location: new URL('https://catalog.example') });
       vi.stubGlobal('localStorage', { getItem: () => null });
-      onTestFinished(() => { vi.unstubAllGlobals(); });
+      onTestFinished(() => {
+        vi.unstubAllGlobals();
+      });
       const url = `${window.location.origin}/nas-books/volume.zip?dl`;
       const book = openNasArchivePreview(url, 'Volume');
       useLibraryStore.getState().setLibrary([]);
@@ -365,13 +369,18 @@ describe('bookDataStore', () => {
       const envConfig = makeEnvConfig({ saveBookConfig, saveLibraryBooks });
 
       try {
-        await useBookDataStore.getState().saveConfig(envConfig, book.hash, data.config!, FAKE_SETTINGS);
+        await useBookDataStore
+          .getState()
+          .saveConfig(envConfig, book.hash, data.config!, FAKE_SETTINGS);
         await flushPendingLibrarySave();
       } finally {
         closeNasArchivePreview(book.hash);
       }
 
-      expect(useLibraryStore.getState().getBookByHash(book.hash)).toMatchObject({ url, progress: [2, 10] });
+      expect(useLibraryStore.getState().getBookByHash(book.hash)).toMatchObject({
+        url,
+        progress: [2, 10],
+      });
       expect(saveLibraryBooks).toHaveBeenCalledWith([
         expect.objectContaining({ hash: book.hash, progress: [2, 10], downloadedAt: undefined }),
       ]);

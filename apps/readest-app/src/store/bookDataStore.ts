@@ -165,11 +165,14 @@ export const useBookDataStore = create<BookDataState>((set, get) => ({
       ...original,
       progress: config.progress,
       updatedAt: now,
-      downloadedAt: isNasArchiveBook(original) ? original.downloadedAt : original.downloadedAt || now,
+      downloadedAt: isNasArchiveBook(original)
+        ? original.downloadedAt
+        : original.downloadedAt || now,
     };
-    const newLibrary = idx === undefined
-      ? [updatedBook, ...library]
-      : [updatedBook, ...library.slice(0, idx), ...library.slice(idx + 1)];
+    const newLibrary =
+      idx === undefined
+        ? [updatedBook, ...library]
+        : [updatedBook, ...library.slice(0, idx), ...library.slice(idx + 1)];
     setLibrary(newLibrary);
 
     // Refresh updatedAt immutably via the store rather than mutating the

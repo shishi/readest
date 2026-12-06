@@ -4,7 +4,12 @@ import { transferManager } from '@/services/transferManager';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useBookDataStore } from '@/store/bookDataStore';
 import { useReaderStore } from '@/store/readerStore';
-import { canViewNasArchiveBook, NAS_LEGACY_HISTORY_OWNER, NAS_LEGACY_HISTORY_SIGN_IN, readNasArchiveAccount } from '@/utils/nasBooks';
+import {
+  canViewNasArchiveBook,
+  NAS_LEGACY_HISTORY_OWNER,
+  NAS_LEGACY_HISTORY_SIGN_IN,
+  readNasArchiveAccount,
+} from '@/utils/nasBooks';
 import { getInitializedAppService } from '@/services/environment';
 import {
   createContext,
@@ -62,9 +67,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     transferManager.discardOtherNasArchiveTransfers(account);
     const reader = useReaderStore.getState();
     const books = useBookDataStore.getState();
-    const unreadable = new Set(Object.entries(books.booksData)
-      .filter(([, data]) => data.book && !canViewNasArchiveBook(data.book, account))
-      .map(([id]) => id));
+    const unreadable = new Set(
+      Object.entries(books.booksData)
+        .filter(([, data]) => data.book && !canViewNasArchiveBook(data.book, account))
+        .map(([id]) => id),
+    );
     if (unreadable.size) {
       const canRead = (key: string) => !unreadable.has(key.split('-')[0]!);
       for (const key of Object.keys(reader.viewStates).filter((key) => !canRead(key))) {
@@ -79,9 +86,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     if (!store.libraryLoaded) return;
     store.setLibrary(store.library);
     useLibraryStore.setState({ libraryLoaded: false });
-    void getInitializedAppService()?.loadLibraryBooks().then((library) => {
-      if (readNasArchiveAccount() === account) store.setLibrary(library);
-    }).catch((error) => console.error('Failed to reopen library after sign-in changed', error));
+    void getInitializedAppService()
+      ?.loadLibraryBooks()
+      .then((library) => {
+        if (readNasArchiveAccount() === account) store.setLibrary(library);
+      })
+      .catch((error) => console.error('Failed to reopen library after sign-in changed', error));
   }, [user?.id]);
 
   useEffect(() => {

@@ -1166,9 +1166,10 @@ export default function BrowserPage() {
         .map((link) => resolveURL(link.href!, state.baseURL)) ?? [];
     const acquiredLibrary = library.filter((book) => !isNasArchiveBook(book));
     const hasNasArchive = sourceUrls.some(isSameOriginNasArchiveURL);
-    const metadataMatch = libraryLoaded && !hasNasArchive
-      ? findExistingBookForPublication(publication, acquiredLibrary)
-      : null;
+    const metadataMatch =
+      libraryLoaded && !hasNasArchive
+        ? findExistingBookForPublication(publication, acquiredLibrary)
+        : null;
     setExistingBookForPublication(metadataMatch);
 
     if (libraryLoaded && appService && catalogSourceId && sourceUrls.length > 0) {

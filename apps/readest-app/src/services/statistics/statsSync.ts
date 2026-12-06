@@ -49,10 +49,18 @@ export async function pushStats(
   const books = [...deviceRows.books, ...(nasRows?.books ?? [])];
   const bookByHash = new Map(books.map((book) => [book.bookMd5, book]));
   const canSend = (event: PageStatEvent) => !privateNasHashes.has(event.bookMd5);
-  const ordinary = deviceRows.events.filter((event) => event.startTime > deviceCursor &&
-    !isNasHistoryHash(event.bookMd5) && canSend(event));
-  const nas = nasRows ? nasRows.events.filter((event) => event.startTime > nasCursor &&
-    isNasHistoryHash(event.bookMd5) && canAccessNasHistoryHash(event.bookMd5, account) && canSend(event)) : [];
+  const ordinary = deviceRows.events.filter(
+    (event) => event.startTime > deviceCursor && !isNasHistoryHash(event.bookMd5) && canSend(event),
+  );
+  const nas = nasRows
+    ? nasRows.events.filter(
+        (event) =>
+          event.startTime > nasCursor &&
+          isNasHistoryHash(event.bookMd5) &&
+          canAccessNasHistoryHash(event.bookMd5, account) &&
+          canSend(event),
+      )
+    : [];
 
   const send = async (events: PageStatEvent[], key: 'push' | typeof nasKey) => {
     let start = 0;
@@ -97,8 +105,11 @@ export async function pullStats(stats: StatisticsDb, client: PullClient): Promis
     const fetchedBooks = (res.statBooks ?? []) as StatBookRecord[];
     const fetchedPages = (res.statPages ?? []) as StatPageRecord[];
     const wireBooks = fetchedBooks.filter((row) => canAccessNasHistoryHash(row.book_hash, account));
-    const wirePages = fetchedPages.filter((row) => canAccessNasHistoryHash(row.book_hash, account) &&
-      (row.updated_at_ms ?? 0) > (isNasHistoryHash(row.book_hash) ? nasCursor : deviceCursor));
+    const wirePages = fetchedPages.filter(
+      (row) =>
+        canAccessNasHistoryHash(row.book_hash, account) &&
+        (row.updated_at_ms ?? 0) > (isNasHistoryHash(row.book_hash) ? nasCursor : deviceCursor),
+    );
     if (!fetchedBooks.length && !fetchedPages.length) break;
     const books: StatBook[] = wireBooks.map((b) => ({
       bookMd5: b.book_hash,
